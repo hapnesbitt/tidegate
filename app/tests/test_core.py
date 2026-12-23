@@ -1,10 +1,12 @@
 """Unit tests: python3 -m unittest discover -s app/tests (inside the image: see tests/lab/run.sh)."""
+import os
+import re
 import tempfile
 import time
 import unittest
 from types import SimpleNamespace
 
-from tidegate import banner, headers, impostor, links, verdict
+from tidegate import banner, headers, impostor, links, render_postfix, starter, verdict
 from tidegate.config import DEFAULTS, _merge, _namespace, _validate
 from tidegate.store import Store, pattern_matches
 
@@ -18,6 +20,51 @@ def cfg(**filter_overrides):
 
 def rspamd(score=0.0, action="no action", symbols=()):
     return {"score": score, "action": action, "symbols": {s: {"score": 1.0, "options": []} for s in symbols}}
+
+
+class WrongMailServer(unittest.TestCase):
+    """A wrong mail server setting must keep mail waiting, never bounce it. A real refusal must still bounce."""
+
+    def filter(self, status):
+        for line in render_postfix.HOP_STATUS.splitlines():
+            if line.startswith("/"):
+                pattern, _, result = line[1:].partition("/ ")
+                hit = re.match(pattern, status, re.I)       # Postfix regexp tables ignore case
+                if hit:
+                    return result.replace("$1", hit.group(1))
+        return status
+
+    def test_setup_mistakes_wait(self):
+        for status in ("5.4.4 Host or domain name not found. Name service error for name=mail.typo.example type=A",
+                       "5.4.6 mail for [10.0.0.1]:25 loops back to myself",
+                       "5.7.1 <office@myschool.example>: Relay access denied",
+                       "5.7.64 TenantAttribution; Relay Access Denied",
+                       "5.7.1 Relaying denied"):
+            self.assertTrue(self.filter(status).startswith("4."), status)
+
+    def test_real_refusals_still_bounce(self):
+        for status in ("5.1.1 no such user", "5.7.1 message refused as spam", "5.2.2 mailbox full", "2.0.0 sent"):
+            self.assertEqual(self.filter(status), status)
+
+    def test_rendered(self):
+        with tempfile.TemporaryDirectory() as d:
+            render_postfix.render(cfg(), d)
+            with open(os.path.join(d, "tidegate", "transport")) as fh:
+                self.assertIn("example.com relay:[mail.example.com]:25", fh.read())
+            with open(os.path.join(d, "master.cf")) as fh:
+                self.assertIn("smtp_delivery_status_filter=regexp:/etc/postfix/tidegate/hop_status", fh.read())
+
+
+class Starter(unittest.TestCase):
+    def test_check_server(self):
+        self.assertEqual(starter.check_server("no-such-host.invalid", 25), "noname")
+        self.assertEqual(starter.check_server("127.0.0.1", 1), "closed")
+
+    def test_samples(self):
+        made = starter.samples()
+        self.assertEqual(len(made), 5)
+        self.assertEqual({m["To"] for m in made}, {starter.SAMPLE_TO})
+        self.assertEqual(len({m["Message-ID"] for m in made}), 5)
 
 
 class Impostor(unittest.TestCase):

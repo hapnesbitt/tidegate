@@ -2,6 +2,8 @@
 tests/lab/lab.env
 tests/replica/replica.env
 config/tidegate.toml
+demo/demo.env
+demo/config/
 certs/*
 !certs/.keep
 __pycache__/

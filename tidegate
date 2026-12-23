@@ -1,0 +1,424 @@
+#!/usr/bin/env bash
+# Tidegate's one command. Run it with nothing after it to start: ./tidegate
+# It asks up to three questions the first time, and keeps your settings after that. See docs/start-here.md.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+
+CONFIG=config/tidegate.toml
+IMAGE=tidegate:0.1.0
+SMALL=alpine:3.22
+LOG=$(mktemp)
+trap 'rm -f "$LOG"' EXIT
+DC=(docker compose)
+DEMO=(docker compose -p tidegate-demo --env-file demo/demo.env -f docker-compose.yml -f demo/compose.demo.yml)
+
+say() { printf '%s\n' "$*"; }
+stop_with() { printf '\nStopped: %s\n' "$1" >&2; shift; [ $# -eq 0 ] || printf '%s\n' "$@" >&2; exit 1; }
+
+usage() {
+  cat <<'T'
+./tidegate                 set up the first time, then start (also applies changed settings)
+./tidegate demo            try it with made-up mail; touches no real mail
+./tidegate demo stop       remove the demo
+./tidegate test ADDRESS    send one test message through and say what happened to it
+./tidegate status          is it running, and is any mail waiting?
+./tidegate password        make a new admin password
+./tidegate stop            stop it (settings, held mail and waiting mail are kept)
+
+For setup without questions:
+./tidegate --domain example.org --mail-server mail.example.org [--gateway-name NAME] [--protect "Jane Smith"]
+T
+}
+
+# --- is this computer ready? ------------------------------------------------------------------------------------------
+preflight() {
+  local arch free
+  [ "$(uname -s)" = Linux ] || stop_with "Tidegate needs a Linux server." "This computer runs $(uname -s)."
+  arch=$(uname -m)
+  [ "$arch" = x86_64 ] || stop_with "this computer's processor is $arch." \
+    "The virus scanner comes only for ordinary Intel and AMD computers (x86_64), so a Raspberry Pi or other ARM server won't work."
+  if ! command -v docker >/dev/null; then
+    stop_with "Docker is not installed. Tidegate runs inside it." \
+      "Install it with Docker's own installer, then run ./tidegate again:" "" \
+      "    curl -fsSL https://get.docker.com | sudo sh" "" "Other ways: https://docs.docker.com/engine/install/"
+  fi
+  docker compose version >/dev/null 2>&1 || stop_with "Docker's Compose plugin is missing." \
+    "See https://docs.docker.com/compose/install/linux/"
+  if ! docker info >"$LOG" 2>&1; then
+    if grep -qi 'permission denied' "$LOG"; then
+      stop_with "your user may not use Docker." "Run it as: sudo ./tidegate"
+    fi
+    stop_with "Docker is installed but not running." "Try: sudo systemctl start docker"
+  fi
+  free=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
+  [ "$free" -ge 1800 ] || say "Note: only $free MB of memory is free. Tidegate needs about 1.5 GB, so it may stop or run slowly."
+}
+
+fetch_start() {      # download and build in the background, while the questions are asked
+  local env=(env "TIDEGATE_SECRET_KEY=${TIDEGATE_SECRET_KEY:-only-for-building}")
+  "${env[@]}" "${DC[@]}" build >"$LOG" 2>&1 & BUILD=$!
+  "${env[@]}" "${DC[@]}" pull -q rspamd clamav valkey >"$LOG.pull" 2>&1 & PULL=$!
+}
+
+fetch_wait() {
+  local ok=yes
+  say "Downloading and building (one to five minutes the first time)..."
+  wait "$BUILD" || ok=no
+  wait "$PULL" || ok=no
+  if [ "$ok" = no ]; then
+    tail -n 8 "$LOG" "$LOG.pull" >&2
+    rm -f "$LOG.pull"
+    stop_with "the download or build failed. The reason is above. Check the internet connection and run ./tidegate again."
+  fi
+  rm -f "$LOG.pull"
+}
+
+port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+free_port() {        # the first port from $1 up that nothing uses
+  local p
+  for p in $(seq "$1" $(($1 + 30))); do port_open "$p" || { echo "$p"; return; }; done
+  stop_with "no free port near $1."
+}
+
+secret() { docker run --rm --network none --entrypoint python3 "$IMAGE" -c 'import secrets; print(secrets.token_urlsafe(48))'; }
+
+new_password() {     # sets PASSWORD and HASH
+  local both
+  both=$(docker run --rm --network none "$IMAGE" cli passwd --generate)
+  PASSWORD=$(sed -n 1p <<<"$both")
+  HASH=$(sed -n 2p <<<"$both")
+}
+
+timezone() { cat /etc/timezone 2>/dev/null || readlink /etc/localtime | sed 's|.*/zoneinfo/||' | grep . || echo UTC; }
+
+tunnel_help() {      # how to open the pages when this is a server somewhere else
+  local ports="" p here
+  here=$(awk '{print $3}' <<<"${SSH_CONNECTION:-}")
+  [ -n "$here" ] || here=$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)
+  for p in "$@"; do ports+=" -L $p:127.0.0.1:$p"; done
+  say "  If Tidegate runs on another computer, first run this on your own, and leave it open:"
+  say "      ssh$ports ${SUDO_USER:-${USER:-you}}@${here:-this-server}"
+}
+
+# --- try it -----------------------------------------------------------------------------------------------------------
+demo() {
+  if [ "${1:-}" = stop ]; then
+    [ -f demo/demo.env ] || { say "The demo is not here."; return; }
+    "${DEMO[@]}" down -v >"$LOG" 2>&1 || { cat "$LOG" >&2; stop_with "could not remove the demo."; }
+    rm -rf demo/demo.env demo/config
+    say "The demo is gone."
+    return
+  fi
+  preflight
+  if [ -f demo/demo.env ]; then "${DEMO[@]}" down -v >/dev/null 2>&1 || true; fi
+  fetch_start
+  fetch_wait
+  local web inbox n
+  web=$(free_port 8080)
+  inbox=$(free_port 8025)
+  new_password
+  mkdir -p demo/config
+  cat > demo/config/tidegate.toml <<T
+# Written by ./tidegate demo. A made-up school; nothing here can send mail to the internet.
+[gateway]
+hostname = "gateway.myschool.example"
+domains = ["myschool.example"]
+next_hop = "[mailpit]:1025"
+outbound = "none"
+[impostor]
+vip_names = ["Jane Smith"]
+[digest]
+sender = "Tidegate <quarantine@myschool.example>"
+public_url = "http://127.0.0.1:$web"
+[web]
+secure_cookies = false
+T
+  ( umask 077; cat > demo/demo.env ) <<T
+COMPOSE_PROJECT_NAME=tidegate-demo
+TIDEGATE_CONFIG_DIR=./demo/config
+TIDEGATE_SECRET_KEY=$(secret)
+TIDEGATE_ADMIN_PASSWORD_HASH=$HASH
+TZ=$(timezone)
+WEB_PORT=$web
+DEMO_INBOX_PORT=$inbox
+TIDEGATE_SUBNET=172.31.242.0/24
+TIDEGATE_GATEWAY=172.31.242.1
+TIDEGATE_MTA_IP=172.31.242.25
+TIDEGATE_DNS_IP=172.31.242.53
+TIDEGATE_BRIDGE=br-tg-demo
+T
+  chmod 755 demo/config; chmod 644 demo/config/tidegate.toml
+  say "Starting (the virus scanner fetches its signatures first)..."
+  "${DEMO[@]}" up -d --wait --wait-timeout 420 >"$LOG" 2>&1 || { tail -n 8 "$LOG" >&2; stop_with "the demo did not start."; }
+  say "Sending five made-up messages..."
+  "${DEMO[@]}" exec -T mta python3 -I -m tidegate.starter samples
+  for _ in $(seq 1 60); do
+    n=$("${DEMO[@]}" exec -T web python3 -I -m tidegate.cli stats | grep -oE '"(delivered|held)": [0-9]+' | awk '{s+=$2} END {print s+0}')
+    [ "$n" -ge 5 ] && break
+    sleep 1
+  done
+  [ "$n" -ge 5 ] || stop_with "only $n of the 5 sample messages came through." "Look at: ${DEMO[*]} logs mta"
+  "${DEMO[@]}" exec -T web python3 -I -m tidegate.cli digest >/dev/null
+  say ""
+  say "Tidegate is running with sample mail for a made-up school. No real mail is touched."
+  say ""
+  say "  The school's inbox   http://127.0.0.1:$inbox   (what got through, and the daily digest)"
+  say "  Tidegate's console   http://127.0.0.1:$web   user: admin   password: $PASSWORD"
+  tunnel_help "$inbox" "$web"
+  say ""
+  say "Look for: a normal message delivered, one delivered with a warning, and spam, a virus test"
+  say "file and an impostor held back. Open the digest in the inbox and release the spam."
+  say ""
+  say "Remove the demo:             ./tidegate demo stop"
+  say "Set it up for your domain:   ./tidegate"
+}
+
+# --- first setup ------------------------------------------------------------------------------------------------------
+valid_name() { [[ ${#1} -le 253 && $1 =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$ ]]; }
+
+mx_of() {            # today's first-choice mail server for a domain, or nothing
+  docker run --rm "$SMALL" nslookup -type=mx "$1" 2>/dev/null \
+    | sed -n 's/.*mail exchanger = \([0-9]*\) \(.*\)$/\1 \2/p' | sort -n | awk 'NR==1 {sub(/\.$/, "", $2); print tolower($2)}' || true
+}
+
+check_server() { docker run --rm --entrypoint python3 "$IMAGE" -I -m tidegate.starter check-server "$1" "$2"; }
+
+ask() {              # ask VARIABLE "question" "default"
+  local reply
+  if [ -n "$3" ]; then printf '%s [%s]: ' "$2" "$3"; else printf '%s: ' "$2"; fi
+  read -r reply || stop_with "no answer. For setup without questions, see: ./tidegate help"
+  printf -v "$1" '%s' "${reply:-$3}"
+}
+
+setup() {
+  local asked=yes found host port state
+  [ -z "$DOMAIN" ] || asked=no
+  if [ -z "$(docker ps -q --filter 'name=^tidegate-mta-1$')" ] && port_open 25; then
+    stop_with "another mail program on this computer already uses port 25." \
+      "If it is Postfix and you want to keep it, see docs/existing-postfix.md. Otherwise stop it and run ./tidegate again."
+  fi
+  fetch_start
+  if [ "$asked" = yes ]; then
+    say "Setting up Tidegate. To look around with made-up mail first, press Ctrl-C and run: ./tidegate demo"
+    say ""
+    while :; do
+      ask DOMAIN "1. Your email domain, the part after the @ (such as myschool.org)" ""
+      DOMAIN=$(tr '[:upper:]' '[:lower:]' <<<"${DOMAIN##*@}" | tr -d ' ')
+      valid_name "$DOMAIN" && break
+      say "   That is not a domain name."
+    done
+  else
+    DOMAIN=$(tr '[:upper:]' '[:lower:]' <<<"$DOMAIN")
+    valid_name "$DOMAIN" || stop_with "not a domain name: $DOMAIN"
+  fi
+
+  if [ -z "$SERVER" ]; then
+    [ "$asked" = yes ] || stop_with "--domain needs --mail-server too."
+    found=$(mx_of "$DOMAIN")
+    case "$found" in
+      "") say "   I found no mail server for $DOMAIN in the public records." ;;
+      *google.com|*googlemail.com) say "   Your mail is at Google Workspace." ;;
+      *.mail.protection.outlook.com) say "   Your mail is at Microsoft 365." ;;
+      *.pphosted.com|*.ppe-hosted.com|*.mimecast.com|*.barracudanetworks.com|*.messagelabs.com|*.iphmx.com)
+        say "   Your mail passes through another filter now ($found)."
+        say "   Give the mail server behind that filter, not the filter."
+        found="" ;;
+    esac
+  fi
+  fetch_wait
+  while :; do
+    [ -n "$SERVER" ] || ask SERVER "2. The mail server that holds your mailboxes" "${found:-}"
+    SERVER=$(tr '[:upper:]' '[:lower:]' <<<"$SERVER" | tr -d '[] ')
+    host=${SERVER%%:*}; port=25
+    [[ $SERVER != *:* ]] || port=${SERVER##*:}
+    if [[ $host =~ ^[0-9]+(\.[0-9]+){3}$ ]] || valid_name "$host" && [[ $port =~ ^[0-9]{1,5}$ ]]; then
+      state=$(check_server "$host" "$port")
+      [ "$state" = noname ] || break
+      say "   There is no server called $host. Check the spelling."
+    else
+      say "   That is not a server name or address."
+    fi
+    [ "$asked" = yes ] || stop_with "the mail server is not usable: $SERVER"
+    SERVER=""
+  done
+  if [ "$asked" = yes ]; then
+    ask PROTECT "3. A person scammers might pretend to be, such as your director (Enter to skip)" ""
+  fi
+  PROTECT=$(tr -d '"\\\n' <<<"$PROTECT" | tr -d '[:cntrl:]')
+  GATEWAY=$(tr '[:upper:]' '[:lower:]' <<<"${GATEWAY:-gateway.$DOMAIN}")
+  valid_name "$GATEWAY" || stop_with "not a valid gateway name: $GATEWAY"
+
+  cat > "$CONFIG" <<T
+# Your Tidegate settings, written by ./tidegate on $(date +%Y-%m-%d). After a change, run ./tidegate again.
+# Every setting there is, with its default: config/tidegate.toml.example
+
+[gateway]
+hostname = "$GATEWAY"        # this gateway's public name
+domains = ["$DOMAIN"]
+next_hop = "[$host]:$port"        # the mail server that holds your mailboxes
+
+[filter]
+# The careful way to begin: spam is delivered but marked, everything else here is held back.
+# After two weeks, add "spam" to this list to hold it too.
+quarantine_categories = ["virus", "phish", "impostor", "blocked"]
+
+[impostor]
+vip_names = [$([ -z "$PROTECT" ] || printf '"%s"' "$PROTECT")]        # people scammers might pretend to be
+
+[digest]
+# The daily email with Release buttons. It needs a web address people can open: see the README.
+enabled = false
+sender = "Tidegate <quarantine@$DOMAIN>"
+public_url = ""
+T
+  chmod 755 config; chmod 644 "$CONFIG"
+  if [ ! -f .env ]; then
+    new_password
+    ( umask 077; sed -e "s|^TIDEGATE_SECRET_KEY=.*|TIDEGATE_SECRET_KEY=$(secret)|" \
+        -e "s|^TIDEGATE_ADMIN_PASSWORD_HASH=.*|TIDEGATE_ADMIN_PASSWORD_HASH=$HASH|" \
+        -e "s|^TZ=.*|TZ=$(timezone)|" -e "s|^WEB_PORT=.*|WEB_PORT=$(free_port 8080)|" .env.example > .env )
+  fi
+  SETUP_STATE=$state
+}
+
+answers() {          # wait until the gateway takes mail again after a restart
+  for _ in $(seq 1 30); do
+    "${DC[@]}" exec -T mta python3 -Ic 'import smtplib; smtplib.SMTP("127.0.0.1", 25, timeout=5).quit()' 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+setting() { sed -n "s/^$1=//p" .env | tail -n 1; }
+
+start() {
+  local mta changed first=no web
+  preflight
+  if [ ! -f "$CONFIG" ]; then
+    first=yes
+    setup
+  else
+    [ -z "$DOMAIN$SERVER$GATEWAY$PROTECT" ] || stop_with "Tidegate is already set up." "Change $CONFIG, then run ./tidegate"
+    [ -f .env ] || stop_with "$CONFIG is here but .env is missing." "Move $CONFIG away and run ./tidegate to set up again."
+    fetch_start
+    fetch_wait
+  fi
+  if grep -qE '^[^#]*mail\.example\.com' "$CONFIG"; then
+    stop_with "$CONFIG still has the example mail server." "Put your own domain and mail server there, or delete it and run ./tidegate."
+  fi
+  # A mistake in the settings must not stop a gateway that is running: check them before anything restarts.
+  "${DC[@]}" run --rm --no-deps -T web cli check-config >"$LOG" 2>&1 \
+    || { grep -E 'Problem in' "$LOG" >&2 || tail -n 5 "$LOG" >&2; stop_with "nothing was changed. Fix $CONFIG and run ./tidegate again."; }
+  say "Starting (the first time, the virus scanner fetches its signatures)..."
+  mta=$("${DC[@]}" ps -q mta 2>/dev/null || true)
+  changed=no
+  if [ -n "$mta" ] && [ "$(stat -c %Y "$CONFIG")" -ge "$(date -d "$(docker inspect -f '{{.State.StartedAt}}' "$mta")" +%s)" ]; then changed=yes; fi
+  "${DC[@]}" up -d --wait --wait-timeout 420 >"$LOG" 2>&1 || { tail -n 8 "$LOG" >&2; stop_with "Tidegate did not start."; }
+  if [ "$changed" = yes ]; then
+    "${DC[@]}" restart mta web scheduler >"$LOG" 2>&1 || { tail -n 8 "$LOG" >&2; stop_with "could not apply the changed settings."; }
+    answers || { "${DC[@]}" logs --no-log-prefix --tail 5 mta >&2; stop_with "the gateway did not come back with the changed settings."; }
+    say "Your changed settings are in use."
+  fi
+  web=$(setting WEB_PORT); web=${web:-8080}
+  say ""
+  say "Tidegate is running."
+  say ""
+  if [ -n "${PASSWORD:-}" ]; then
+    say "  Console   http://127.0.0.1:$web   user: admin   password: $PASSWORD"
+    say "  Save that password now. It is not shown again (./tidegate password makes a new one)."
+  else
+    say "  Console   http://127.0.0.1:$web   user: admin"
+  fi
+  tunnel_help "$web"
+  [ "$first" = yes ] || return 0
+  say ""
+  case "$SETUP_STATE" in
+    closed)
+      say "PROBLEM: this computer can't reach $SERVER on port 25. Many internet and hosting companies block"
+      say "outgoing port 25: ask yours to open it. Until then Tidegate keeps mail waiting and can't pass it on."
+      say "" ;;
+    odd) say "PROBLEM: $SERVER answered, but not like a mail server. Check question 2."; say "" ;;
+  esac
+  say "Your mail has not changed yet. Next:"
+  say "  1. Tell your mail server to accept mail from this gateway (docs/start-here.md, step 3)."
+  say "  2. Send a test:   ./tidegate test you@$DOMAIN"
+  say "  3. When the test arrives, point your domain's MX record at $GATEWAY."
+}
+
+# --- everyday commands --------------------------------------------------------------------------------------------------
+running() { [ -f .env ] && [ -f "$CONFIG" ] && [ -n "$("${DC[@]}" ps -q mta 2>/dev/null)" ]; }
+
+test_mail() {
+  local to=${1:-} id logs ids last=""
+  [[ $to == ?*@?* ]] || stop_with "give an address in your own domain, such as: ./tidegate test you@myschool.org"
+  running || stop_with "Tidegate is not running." "Start it with: ./tidegate"
+  id=$("${DC[@]}" exec -T mta python3 -I -m tidegate.starter send-test "$to" 2>"$LOG") || {
+    [ "$id" = refused ] && stop_with "Tidegate does not take mail for $to." "Is that domain listed in $CONFIG?"
+    tail -n 3 "$LOG" >&2; stop_with "Tidegate did not take the test message."; }
+  say "Sent. Following it (up to a minute)..."
+  for _ in $(seq 1 30); do
+    sleep 2
+    logs=$("${DC[@]}" logs --no-log-prefix --since 3m mta 2>/dev/null)
+    ids=$(grep -F "message-id=<$id>" <<<"$logs" | sed -nE 's/.*cleanup\[[0-9]+\]: ([A-Za-z0-9]+): .*/\1/p' | paste -sd'|')
+    [ -n "$ids" ] || continue
+    last=$(grep -E ": ($ids): to=" <<<"$logs" | grep -E 'postfix/(relay/)?smtp\[' | tail -n 1 || true)
+    [ -z "$last" ] || break
+    # Held or waiting inside Tidegate: the filter's own answer.
+    if grep -qE ": ($ids): to=.*relay=tidegate.*status=deferred" <<<"$logs"; then last=scanner; break; fi
+  done
+  case "$last" in
+    *status=sent*) say "Delivered: your mail server accepted it. Look for \"Tidegate test message\" in the inbox (or the spam folder)." ;;
+    scanner) stop_with "a scanner is not answering yet, so the message waits." "Try again in a minute, or see: ./tidegate status" ;;
+    "") stop_with "no answer yet. The message is in the log or held: see the console, or ./tidegate status" ;;
+    *) stop_with "your mail server did not take it. Its answer:" "  $(sed -E 's/.*status=[a-z]+ //' <<<"$last")" "" \
+         "Do not move your MX record yet. Common causes: the server does not trust this gateway yet (docs/start-here.md," \
+         "step 3), a wrong server name in $CONFIG, or blocked port 25." ;;
+  esac
+}
+
+status() {
+  running || stop_with "Tidegate is not running." "Start it with: ./tidegate"
+  "${DC[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
+  say ""
+  "${DC[@]}" exec -T web python3 -I -m tidegate.cli check-config
+  say "Last 24 hours: $("${DC[@]}" exec -T web python3 -I -m tidegate.cli stats | sed -E 's/.*"results": \{([^}]*)\}.*/\1/; s/"//g')"
+  say "Mail waiting:"
+  "${DC[@]}" exec -T mta postqueue -p | sed 's/^/  /'
+}
+
+password() {
+  running || stop_with "Tidegate is not running." "Start it with: ./tidegate"
+  new_password
+  ( umask 077; sed "s|^TIDEGATE_ADMIN_PASSWORD_HASH=.*|TIDEGATE_ADMIN_PASSWORD_HASH=$HASH|" .env > .env.new )
+  mv .env.new .env
+  "${DC[@]}" up -d web >"$LOG" 2>&1 || { tail -n 5 "$LOG" >&2; stop_with "could not restart the console."; }
+  say "New password for admin: $PASSWORD"
+}
+
+DOMAIN="" SERVER="" GATEWAY="" PROTECT="" PASSWORD="" SETUP_STATE=""
+case "${1:-start}" in
+  demo) shift; demo "$@" ;;
+  test) shift; test_mail "$@" ;;
+  status) status ;;
+  password) password ;;
+  stop) running || { say "Tidegate is not running."; exit 0; }
+        "${DC[@]}" down >"$LOG" 2>&1 || { cat "$LOG" >&2; stop_with "could not stop it."; }
+        say "Stopped. Settings, held mail and waiting mail are kept. Start again with: ./tidegate" ;;
+  help|-h|--help) usage ;;
+  start|--*)
+    [ "${1:-}" != start ] || shift
+    while [ $# -gt 0 ]; do
+      [ $# -ge 2 ] || { usage >&2; exit 2; }
+      case "$1" in
+        --domain) DOMAIN=$2 ;;
+        --mail-server) SERVER=$2 ;;
+        --gateway-name) GATEWAY=$2 ;;
+        --protect) PROTECT=$2 ;;
+        *) usage >&2; exit 2 ;;
+      esac
+      shift 2
+    done
+    start ;;
+  *) usage >&2; exit 2 ;;
+esac

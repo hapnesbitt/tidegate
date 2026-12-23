@@ -48,45 +48,60 @@ DMARC aggregate-report dashboard (planned next; [parsedmarc](https://github.com/
 
 Containers: `mta`, `web`, `scheduler` (all from `app/`), `rspamd`, `clamav`, `valkey` (Rspamd's Redis-compatible store) and `unbound` (a private DNS resolver; DNS blocklists refuse queries from big public resolvers).
 
-## Requirements
+## Start
 
-- A Linux host with Docker Engine and the Compose plugin.
-- About **2.5 GB of RAM** (ClamAV alone uses about 1.3 GB) and 5 GB of disk.
-- Port 25 reachable from the internet, a DNS name for the gateway, and (for the digest) a web address people can reach over HTTPS.
-
-## Install
+On a Linux server with Docker:
 
 ```bash
 git clone https://github.com/hapnesbitt/tidegate.git
 cd tidegate
-cp .env.example .env
-cp config/tidegate.toml.example config/tidegate.toml
+sudo ./tidegate demo     # try it with made-up mail; touches no real mail
+sudo ./tidegate          # set it up for your domain: three questions
 ```
 
-1. Put a random secret in `.env`:
+**New to this? Follow the one-page guide: [docs/start-here.md](docs/start-here.md).** `./tidegate help` lists the other commands (`test`, `status`, `password`, `stop`).
+
+## Requirements
+
+- A Linux host with an Intel or AMD processor (x86_64; ClamAV's image has no ARM version), Docker Engine and the Compose plugin.
+- About **1.5 GB of free memory** (ClamAV alone uses about 1 GB; allow 2.5 GB for busy mail) and 5 GB of disk.
+- For real mail: port 25 open **in both directions** (many hosting companies block it until you ask), a fixed address with reverse DNS, a DNS name for the gateway, and (for the digest) a web address people can reach over HTTPS.
+
+## Install by hand
+
+`./tidegate` does all of this for you. By hand:
+
+1. Copy the two settings files, and keep `.env` private, because it holds your secret:
+   ```bash
+   cp .env.example .env && chmod 600 .env
+   cp config/tidegate.toml.example config/tidegate.toml
+   ```
+2. Put a random secret after `TIDEGATE_SECRET_KEY=` in `.env`:
    ```bash
    python3 -c "import secrets; print(secrets.token_urlsafe(48))"
    ```
-   Paste it after `TIDEGATE_SECRET_KEY=`.
-2. Edit `config/tidegate.toml`: your domains, your mail server (`next_hop`), the digest sender and the public URL of the release pages.
-3. Build, then make the admin password:
+3. Edit `config/tidegate.toml`: your domains, your mail server (`next_hop`), the digest sender and the public URL of the release pages. No web address for the release pages yet? Set `digest.enabled = false`. To begin gently, take `"spam"` out of `quarantine_categories`: spam is then delivered, marked.
+4. Build, then make the admin password and paste the printed line after `TIDEGATE_ADMIN_PASSWORD_HASH=` in `.env`:
    ```bash
    docker compose build
    docker compose run --rm --no-deps web cli passwd
    ```
-   Paste the printed line after `TIDEGATE_ADMIN_PASSWORD_HASH=` in `.env`.
-4. Optional: put a real TLS certificate for the gateway's name in `certs/fullchain.pem` and `certs/privkey.pem`. Without one, Postfix uses a self-signed certificate, which is normal for mail between servers.
-5. Start it. The first start takes a few minutes while ClamAV downloads its signatures.
+5. Optional: put a real TLS certificate for the gateway's name in `certs/fullchain.pem` and `certs/privkey.pem`. Without one, Postfix uses a self-signed certificate, which is normal for mail between servers.
+6. Start it. The first start takes about a minute while ClamAV downloads its signatures.
    ```bash
    docker compose up -d
-   docker compose ps
    ```
-6. Open the admin console through an SSH tunnel (it listens on 127.0.0.1 only):
+7. Open the admin console through an SSH tunnel (it listens on 127.0.0.1 only), then browse to <http://127.0.0.1:8080>:
    ```bash
    ssh -L 8080:127.0.0.1:8080 your-gateway-host
    ```
-   Then browse to <http://127.0.0.1:8080>.
-7. Send a test message, check it in **Message log**, then point your MX record at the gateway.
+8. Send a test with `./tidegate test you@yourdomain`, then point your MX record at the gateway.
+
+After changing `config/tidegate.toml`, restart to use it: `docker compose restart mta web scheduler`, or `./tidegate`, which checks the file first.
+
+### If the mail server setting is wrong
+
+Mail waits instead of bouncing when `next_hop` doesn't exist, leads back to the gateway, or refuses to relay for your domain. Postfix keeps trying for five days. `./tidegate status` shows waiting mail.
 
 ### Point your mail at it
 

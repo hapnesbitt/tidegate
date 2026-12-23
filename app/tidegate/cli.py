@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import secrets
 import sys
 import time
 
@@ -41,7 +42,8 @@ def stats(store: Store, hours: int, now: float | None = None) -> dict:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="tidegate")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("passwd", help="print a password hash for TIDEGATE_ADMIN_PASSWORD_HASH")
+    pw = sub.add_parser("passwd", help="print a password hash for TIDEGATE_ADMIN_PASSWORD_HASH")
+    pw.add_argument("--generate", action="store_true", help="make a random password; print it, then its hash")
     m = sub.add_parser("messages", help="recent log rows as JSON")
     m.add_argument("--minutes", type=int, default=60)
     m.add_argument("--query", default="")
@@ -59,6 +61,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("check-config", help="load tidegate.toml and report problems")
     args = p.parse_args(argv)
 
+    if args.cmd == "passwd" and args.generate:
+        made = secrets.token_urlsafe(15)
+        print(made)
+        print(hash_password(made))
+        return 0
     if args.cmd == "passwd":
         first = getpass.getpass("New admin password: ")
         if len(first) < 12:
@@ -70,7 +77,11 @@ def main(argv: list[str] | None = None) -> int:
         print(hash_password(first))
         return 0
 
-    cfg = config.load()
+    try:
+        cfg = config.load()
+    except config.ConfigError as e:
+        print(f"Problem in the settings: {e}", file=sys.stderr)
+        return 78
     if args.cmd == "check-config":
         print(f"OK: filtering {', '.join(cfg.gateway.domains)}; quarantining {', '.join(cfg.filter.quarantine_categories)}")
         return 0
