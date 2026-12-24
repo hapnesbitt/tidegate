@@ -30,7 +30,7 @@ It asks three questions: your email domain, the server that holds your mailboxes
 
 | Your mail is at | Do this, using the gateway's internet address |
 |---|---|
-| **Google Workspace** | Admin console › Apps › Google Workspace › Gmail › Spam, phishing and malware › **Inbound gateway**: add the address. |
+| **Google Workspace** | Admin console › Apps › Google Workspace › Gmail › Spam, phishing and malware › **Inbound gateway**: add the address. Google says it can take up to a day to start working. |
 | **Microsoft 365** | Exchange admin center › Mail flow › **Connectors**: add one from a partner organization to Office 365, recognized by the address. Then turn on **Enhanced Filtering** for that connector in the Microsoft Defender portal. |
 | **Your own server** | Allow the address to deliver mail for your domain. |
 
@@ -44,7 +44,12 @@ It asks three questions: your email domain, the server that holds your mailboxes
 
 ## 5. The first two weeks
 
-Spam is only marked, not held. Look at the **Message log** now and then. When the marks look right, open `config/tidegate.toml`, add `"spam"` to `quarantine_categories`, and run `sudo ./tidegate` again. Held mail is on the **Quarantine** page, where you can release it.
+Spam is only marked, not held. A doubtful message, such as one from `mysch00l.org`, is delivered, and at first **only the Message log says why**. Look there now and then. When the marks look right, open `config/tidegate.toml` and make two changes:
+
+- add `"spam"` to `quarantine_categories`, so spam is held;
+- change `banner` to `true`, so people see a warning at the top of doubtful messages. Do step 3 first, or your mail server may distrust the changed messages.
+
+Then run `sudo ./tidegate` again. Held mail is on the **Quarantine** page, where you can release it.
 
 ## When something is wrong
 

@@ -6,12 +6,12 @@
   {% for r in rows %}
   <tr class="v-{{ r.verdict.split(':')[0].split('+')[0] }}">
     <td class="nowrap">{{ r.ts | when }}</td>
-    <td>{{ r.from_header or r.sender }}</td>
-    <td>{{ r.recipient }}</td>
-    <td>{{ r.subject }}</td>
+    <td class="words">{{ r.from_header or r.sender }}</td>
+    <td class="whole">{{ r.recipient }}</td>
+    <td class="words">{{ r.subject }}</td>
     <td class="num">{{ "%.1f" | format(r.score or 0) }}</td>
-    <td>
-      <details><summary>{{ r.verdict }}</summary>
+    <td class="words">
+      <details><summary>{{ r.verdict | plain_result }}</summary>
         <ul class="small">{% for reason in r.reasons | fromjson %}<li>{{ reason }}</li>{% endfor %}</ul>
         <p class="small muted">Client {{ r.client_ip or "?" }} ({{ r.helo or "no HELO" }}), queue {{ r.queue_id }}, {{ r.size }} bytes, Rspamd: {{ r.rspamd_action }}</p>
         <p class="small mono">{% for s in r.symbols | fromjson %}{{ s.name }}({{ s.score }}) {% endfor %}</p>

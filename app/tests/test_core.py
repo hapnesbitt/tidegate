@@ -6,7 +6,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from tidegate import banner, headers, impostor, links, render_postfix, starter, verdict
+from tidegate import banner, headers, impostor, links, render_postfix, starter, verdict, web
 from tidegate.config import DEFAULTS, _merge, _namespace, _validate
 from tidegate.store import Store, pattern_matches
 
@@ -186,6 +186,16 @@ class Banner(unittest.TestCase):
         out = banner.add(raw, ["The From domain looks like example.com"])
         self.assertIn(b"impostor", out)
         self.assertIsNone(banner.add(b"Content-Type: multipart/signed; boundary=Y\n\n--Y--\n", ["x"]))
+
+
+class PlainResult(unittest.TestCase):
+    def test_every_verdict_reads_as_words(self):
+        for stored, words in {"deliver": "Delivered", "deliver+warn": "Delivered: with a warning",
+                              "deliver+tag+warn": "Delivered: tagged as possible spam, with a warning",
+                              "deliver+observe-spam+tag": "Delivered: would be held as Spam, tagged as possible spam",
+                              "deliver+unscanned": "Delivered: not scanned", "quarantine:impostor": "Held: Possible impostor",
+                              "defer": "Waiting: a scanner did not answer"}.items():
+            self.assertEqual(web.plain_result(stored), words)
 
 
 if __name__ == "__main__":

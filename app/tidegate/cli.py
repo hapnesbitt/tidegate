@@ -99,7 +99,9 @@ def main(argv: list[str] | None = None) -> int:
         token = links.sign(config.secret_key(), "release", [item["id"], item["recipient"]], cfg.digest.link_days)
         print(f"{cfg.digest.public_url.rstrip('/')}/r/{token}")
     elif args.cmd == "digest":
-        print(f"{digest.run(cfg, store, config.secret_key())} digest(s) sent")
+        done = f"{digest.run(cfg, store, config.secret_key())} digest(s) sent"
+        store.state_set("digest_run", f"{time.strftime('%Y-%m-%d %H:%M')}: {done}")
+        print(done)
     elif args.cmd == "stats":
         print(json.dumps(stats(store, args.hours)))
     elif args.cmd == "policy-add":

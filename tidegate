@@ -128,6 +128,7 @@ next_hop = "[mailpit]:1025"
 outbound = "none"
 [impostor]
 vip_names = ["Jane Smith"]
+banner = true
 [digest]
 sender = "Tidegate <quarantine@myschool.example>"
 public_url = "http://127.0.0.1:$web"
@@ -167,8 +168,8 @@ T
   say "  Tidegate's console   http://127.0.0.1:$web   user: admin   password: $PASSWORD"
   tunnel_help "$inbox" "$web"
   say ""
-  say "Look for: a normal message delivered, one delivered with a warning, and spam, a virus test"
-  say "file and an impostor held back. Open the digest in the inbox and release the spam."
+  say "Look for: a normal message, one with a warning at the top (its sender is mysch00l, with zeros),"
+  say "and spam, a virus test file and an impostor held back. Open the digest and release the spam."
   say ""
   say "Remove the demo:             ./tidegate demo stop"
   say "Set it up for your domain:   ./tidegate"
@@ -265,6 +266,9 @@ quarantine_categories = ["virus", "phish", "impostor", "blocked"]
 
 [impostor]
 vip_names = [$([ -z "$PROTECT" ] || printf '"%s"' "$PROTECT")]        # people scammers might pretend to be
+# Doubtful messages are delivered, and only the console says why. Change this to true to put a warning people can see at the
+# top of those messages. First tell your mail server to trust this gateway (docs/start-here.md, step 3).
+banner = false
 
 [digest]
 # The daily email with Release buttons. It needs a web address people can open: see the README.
