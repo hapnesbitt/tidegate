@@ -41,7 +41,7 @@ footer { border-top:1px solid var(--line); padding:20px 0 40px; color:var(--mute
       <p>A free, open-source email security gateway you run yourself. It stops spam, viruses, phishing and impostors before they reach your inbox.</p>
       <div class="cta">
         <a href="https://github.com/hapnesbitt/tidegate">Get it on GitHub</a>
-        <a class="ghost" href="https://github.com/hapnesbitt/tidegate#install">Install guide</a>
+        <a class="ghost" href="https://github.com/hapnesbitt/tidegate/blob/main/docs/start-here.md">Install guide</a>
       </div>
     </div>
   </div>
@@ -58,12 +58,12 @@ footer { border-top:1px solid var(--line); padding:20px 0 40px; color:var(--mute
   </div>
 
   <h2>How it works</h2>
-  <p>Tidegate sits in front of your mail server: Microsoft 365, Google Workspace, Exchange or Postfix. It is built from proven open-source parts. Postfix receives the mail, Rspamd scores it, ClamAV scans it, and a small Python service decides what to do and runs the quarantine pages. It's one Docker Compose file, and it needs about 2.5 GB of memory.</p>
+  <p>Tidegate sits in front of your mail server: Microsoft 365, Google Workspace, Exchange or Postfix. It is built from proven open-source parts. Postfix receives the mail, Rspamd scores it, ClamAV scans it, and a small Python service decides what to do and runs the quarantine pages. One command starts it, and it needs about 1.5 GB of memory.</p>
   <pre>git clone https://github.com/hapnesbitt/tidegate.git
 cd tidegate
-cp .env.example .env
-cp config/tidegate.toml.example config/tidegate.toml
-docker compose up -d</pre>
+sudo ./tidegate demo     # try it with made-up mail
+sudo ./tidegate          # set it up for your domain</pre>
+  <p>The <a href="https://github.com/hapnesbitt/tidegate/blob/main/docs/start-here.md">one-page guide</a> takes it from there, step by step.</p>
   <p>Already running Postfix? Keep it as the front door and add Tidegate behind it. The <a href="https://github.com/hapnesbitt/tidegate/blob/main/docs/existing-postfix.md">guide</a> covers the three changes, a fail-open path and a rollback.</p>
 
   <h2>Status</h2>

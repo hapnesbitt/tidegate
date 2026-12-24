@@ -57,6 +57,21 @@ def check_password(password: str, stored: str) -> bool:
         return False
 
 
+def plain_result(verdict: str) -> str:
+    """The stored verdict ("deliver+tag+warn", "quarantine:virus") in the words the overview page uses."""
+    action, _, category = verdict.partition(":")
+    if action == "quarantine":
+        return f"Held: {LABELS.get(category, category)}"
+    if action == "defer":
+        return "Waiting: a scanner did not answer"
+    words = {"tag": "tagged as possible spam", "warn": "with a warning", "unscanned": "not scanned"}
+    extra = []
+    for part in action.split("+")[1:]:
+        kind = part.removeprefix("observe-")
+        extra.append(words.get(part) or (f"would be held as {LABELS.get(kind, kind)}" if kind != part else part))
+    return "Delivered" + (": " + ", ".join(extra) if extra else "")
+
+
 class Throttle:
     """At most LIMIT failed sign-ins per address in WINDOW seconds."""
 
@@ -156,6 +171,8 @@ def create_app(cfg=None, store: Store | None = None, secret: bytes | None = None
     @app.template_filter("when")
     def _when(ts):
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(int(ts or 0)))
+
+    app.add_template_filter(plain_result, "plain_result")
 
     @app.template_filter("fromjson")
     def _fromjson(text):

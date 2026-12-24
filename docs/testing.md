@@ -4,13 +4,14 @@ Everything below ran on a home-lab server (Debian, Docker 29) on 2026-11-18, wit
 ClamAV 1.5, Postfix 3.10 and Python 3.13. The tests send mail only to example.com and *.test addresses inside a
 private Docker network. Nothing leaves the lab.
 
-## Unit tests: 16 of 16
+## Unit tests: 21 of 21
 
 `python3 -m unittest discover -s app/tests` covers:
 - look-alike domains, faked own domain, borrowed names, an address in the display name, replies to free mail
 - the order of decisions, observe mode, fail-open versus fail-closed
 - allow entries that require proof, header edits that keep the body byte for byte
 - signed links, the quarantine store, the warning banner
+- a wrong mail server setting makes mail wait, while a real refusal still bounces
 
 ## Lab: 40 of 40 checks
 
@@ -46,6 +47,14 @@ Also checked:
   - With Tidegate stopped, mail still arrives, through 127.0.0.2.
   - With Rspamd stopped, mail arrives marked `unscanned` (`fail_mode = "open"`).
 - **Rollback:** undoing the Postfix change restores direct delivery.
+
+## Starting from nothing (2026-12-23)
+
+The README was followed on a stock Ubuntu 24.04 machine with nothing on it, and every stop was written down. That led to `./tidegate`, and to one real fix:
+- **A wrong `next_hop` lost mail.** A misspelled server name, a loop back to the gateway, or a server that refuses to relay made Postfix
+  bounce every message at once, while the console listed it as delivered. That mail now waits up to five days. Tested: three
+  messages went through all three mistakes in turn, and all three arrived once the setting was right.
+- **Not tested:** real Google Workspace and Microsoft 365 accounts, and moving a real domain's MX record with this command.
 
 ## What testing changed
 

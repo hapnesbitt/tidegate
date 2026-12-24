@@ -1,0 +1,25 @@
+# Try-it mode (./tidegate demo): made-up mail for a made-up school. Mailpit stands in for the school's mail server.
+# Port 25 stays closed and nothing can be sent to the internet, so this never touches real mail.
+services:
+  mta:
+    ports: !reset []
+    restart: "no"
+  web:
+    restart: "no"
+  scheduler:
+    restart: "no"
+  rspamd:
+    restart: "no"
+  clamav:
+    restart: "no"
+  valkey:
+    restart: "no"
+  unbound:
+    restart: "no"
+  mailpit:
+    image: axllent/mailpit@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    restart: "no"
+    ports:
+      - "127.0.0.1:${DEMO_INBOX_PORT:-8025}:8025"
+    networks: [tidegate]
+    mem_limit: 128m

@@ -38,10 +38,12 @@ table.log { width: 100%; border-collapse: collapse; }
 table.log th, table.log td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 table.log th { font-size: 12.5px; color: var(--muted); font-weight: 600; background: color-mix(in srgb, var(--line) 35%, var(--card)); }
 table.log td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.log th, table.log td.whole { overflow-wrap: normal; }
+table.log td.words { min-width: 150px; }        /* on a phone the table scrolls sideways instead of breaking every word */
 .nowrap { white-space: nowrap; }
 tr.v-quarantine td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
 details summary { cursor: pointer; }
-.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12.5px; background: var(--line); }
+.pill { white-space: nowrap; display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12.5px; background: var(--line); }
 .c-spam { background: #fde7c7; color: #6b3d00; } .c-phish, .c-virus { background: #fdd8d4; color: #7a1610; }
 .c-impostor { background: #e9dcfb; color: #4b1f87; } .c-blocked { background: #e4e4e4; color: #333; } .c-allow { background: #d3f2df; color: #0d5a2a; }
 form.filters { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin: 0 0 12px; }
