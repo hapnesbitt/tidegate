@@ -2,6 +2,8 @@
 
 # Tidegate
 
+**[tidegate.arc-codex.com](https://tidegate.arc-codex.com)**: what it does, in plain words, with pictures.
+
 **A free, open-source email security gateway you run yourself.** Tidegate sits in front of your mail server (Microsoft 365, Google Workspace, Exchange, Postfix or anything else that speaks SMTP). It checks every incoming message for spam, viruses, phishing links and impostors, holds the bad ones in a quarantine, and sends each person a daily digest so they can release their own false positives with one click.
 
 It is built from proven open-source parts: [Postfix](https://www.postfix.org/) receives the mail, [Rspamd](https://rspamd.com/) scores it, [ClamAV](https://www.clamav.net/) scans attachments, and a small Python service (this repository) makes the decisions, keeps the quarantine and serves the web pages. Everything runs from one Docker Compose file.
