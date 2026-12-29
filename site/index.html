@@ -1,79 +1,140 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tidegate: a free, open-source email security gateway</title>
-<meta name="description" content="Tidegate is a free, open-source email security gateway you run yourself: spam, virus, phishing and impostor filtering with a quarantine and a daily digest. Built on Postfix, Rspamd and ClamAV.">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Tidegate: free email security you run yourself</title>
+<meta name="description" content="Tidegate checks every email before it reaches your people. It holds spam, viruses, phishing and impostors, and says why. Free and open source.">
+<link rel="canonical" href="https://tidegate.arc-codex.com/">
+<meta property="og:type" content="website"><meta property="og:url" content="https://tidegate.arc-codex.com/">
+<meta property="og:title" content="Tidegate: stop fake emails before they reach your people">
+<meta property="og:description" content="Free, open-source email security you run yourself. It holds the dangerous messages and says why.">
+<meta property="og:image" content="https://tidegate.arc-codex.com/img/share.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <style>
-:root { --bg:#f4f1ea; --card:#fff; --ink:#17302f; --muted:#56615f; --line:#e2ddd1; --brand:#0f4c4a; --accent:#0f766e; }
-@media (prefers-color-scheme: dark) { :root { --bg:#0e1716; --card:#152321; --ink:#e7efed; --muted:#9db0ad; --line:#26403c; --brand:#0b3a38; --accent:#2bb3a3; } }
-* { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
-header { background:var(--brand); color:#f4f1ea; padding:44px 16px 40px; }
-.wrap { max-width:860px; margin:0 auto; padding:0 16px; }
-header .wrap { display:flex; gap:22px; align-items:center; flex-wrap:wrap; }
-header img { width:84px; height:84px; }
-h1 { font-size:34px; line-height:1.15; margin:0 0 6px; }
-header p { margin:0; font-size:19px; color:#d8ebe8; max-width:600px; }
-main { padding:8px 0 40px; }
-h2 { font-size:22px; margin:34px 0 10px; }
-a { color:var(--accent); }
-.cta { display:flex; flex-wrap:wrap; gap:12px; margin:22px 0 0; }
-.cta a { display:inline-block; padding:10px 18px; border-radius:8px; text-decoration:none; font-weight:600; background:#5eead4; color:#062120; }
-.cta a.ghost { background:transparent; color:#f4f1ea; border:1px solid #9fd3cc; }
-.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
-.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
-.card h3 { margin:0 0 6px; font-size:17px; }
-.card p { margin:0; color:var(--muted); font-size:15.5px; }
-pre { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; overflow-x:auto; font-size:13.5px; }
-.note { background:var(--card); border-left:4px solid var(--accent); padding:12px 16px; border-radius:6px; }
-footer { border-top:1px solid var(--line); padding:20px 0 40px; color:var(--muted); font-size:14px; }
-</style>
-</head>
-<body>
+@font-face{font-family:Literata;src:url(fonts/Literata-latin-normal.woff2) format("woff2");font-weight:200 900;font-display:swap}
+@font-face{font-family:"Public Sans";src:url(fonts/PublicSans-latin-normal.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{--paper:#f6f7f4;--ink:#17302f;--soft:#4c605e;--line:#cdd8d4;--go:#0f5f5b;--on-go:#fff;--shot:#e3ebe8}
+@media(prefers-color-scheme:dark){:root{--paper:#0e1a1a;--ink:#e7efed;--soft:#a6b9b6;--line:#2a403e;--go:#74d6c6;--on-go:#06211e;--shot:#182a29}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:1.0625rem/1.6 "Public Sans",system-ui,sans-serif}
+.wrap{max-width:70rem;margin:auto;padding:0 1.25rem}
+.skip{position:absolute;left:-99rem}.skip:focus{left:1rem;top:1rem;background:var(--paper);padding:.5rem 1rem;z-index:2}
+h1,h2{font-family:Literata,Georgia,serif;font-weight:640;line-height:1.15;text-wrap:balance;margin:0}
+h1{font-size:clamp(2.25rem,6.2vw,4rem);letter-spacing:-.02em;max-width:18ch}h2{font-size:clamp(1.625rem,3.4vw,2.25rem)}
+h3{font-size:1.0625rem;font-weight:680;margin:0}p{margin:.9rem 0 0}
+a{color:var(--go);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--go);outline-offset:3px;border-radius:2px}
+header{padding:clamp(2.25rem,7vw,5rem) 0 clamp(2.5rem,6vw,4.5rem)}
+.name{display:flex;align-items:center;gap:.7rem;font-weight:680;font-size:1.25rem;margin:0 0 1.75rem}.name img{width:2.75rem;height:2.75rem;display:block}
+.lede{font-size:clamp(1.125rem,2vw,1.3125rem);color:var(--soft);max-width:40rem;margin:1.5rem 0 0}
+.go{display:flex;flex-wrap:wrap;gap:.75rem 1.5rem;margin:1.75rem 0 0;align-items:center}
+.go a{display:inline-flex;align-items:center;min-height:2.75rem;font-weight:650}
+.go a:first-child{background:var(--go);color:var(--on-go);padding:.5rem 1.25rem;border-radius:.375rem;text-decoration:none}.go a:first-child:hover{text-decoration:underline}
+section{border-top:1px solid var(--line);padding:clamp(2.5rem,5.5vw,4.25rem) 0}
+section>p,section li{max-width:42rem}
+.show{display:grid;gap:1.75rem}
+figure{margin:0}figure img{display:block;width:100%;height:auto;border-radius:.375rem}
+.shot{background:var(--shot);border-radius:.5rem;padding:clamp(.6rem,1.6vw,1.1rem)}
+figcaption{color:var(--soft);font-size:.9375rem;margin-top:.7rem}
+ol,ul{margin:1.25rem 0 0;padding-left:1.3rem;display:grid;gap:.75rem}
+.two{display:grid;gap:2rem;margin-top:1.5rem}.two ul{margin-top:.6rem}
+dl{margin:1.5rem 0 0;display:grid;gap:1.4rem;max-width:42rem}dt{font-weight:680}dd{margin:.2rem 0 0}
+footer{border-top:1px solid var(--line);padding:2rem 0 4rem;color:var(--soft);font-size:.9375rem}footer p{max-width:46rem}
+@media(min-width:56rem){.show{grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:3.5rem;align-items:start}.two{grid-template-columns:1fr 1fr;gap:3.5rem}}
+@media print{:root{--paper:#fff;--ink:#17302f;--soft:#4c605e;--line:#cdd8d4;--go:#0f5f5b;--shot:#e3ebe8}@page{margin:14mm}
+body{font-size:9.5pt;line-height:1.42}.go,.skip{display:none}.wrap{padding:0}header{padding:0 0 1rem}.name{margin:0 0 .8rem}h1{font-size:24pt}.lede{font-size:11pt;margin-top:.7rem}h2{font-size:14pt}h3{font-size:9.5pt}p{margin-top:.5rem}
+section{padding:.9rem 0;break-inside:avoid}ol,ul{gap:.25rem;margin-top:.6rem}.show,.two{grid-template-columns:1fr 1fr;gap:1.5rem}dl{gap:.5rem;margin-top:.7rem}footer{padding:.8rem 0 0;font-size:8.5pt}figcaption{font-size:8.5pt}}
+</style></head><body>
+<a class="skip" href="#main">Skip to the page</a>
+<div class="wrap">
 <header>
-  <div class="wrap">
-    <img src="logo.svg" alt="">
-    <div>
-      <h1>Tidegate</h1>
-      <p>A free, open-source email security gateway you run yourself. It stops spam, viruses, phishing and impostors before they reach your inbox.</p>
-      <div class="cta">
-        <a href="https://github.com/hapnesbitt/tidegate">Get it on GitHub</a>
-        <a class="ghost" href="https://github.com/hapnesbitt/tidegate/blob/main/docs/start-here.md">Install guide</a>
-      </div>
-    </div>
-  </div>
+<p class="name"><img src="logo.svg" alt="" width="44" height="44">Tidegate</p>
+<h1>Stop fake emails before they reach your people.</h1>
+<p class="lede">Tidegate checks every message before your mail server gets it. It holds spam, viruses, phishing and impostors, and tells you why. It is free, open source, and runs on a server you control.</p>
+<p class="go"><a href="https://github.com/hapnesbitt/tidegate/blob/main/docs/start-here.md">Try it with made-up mail</a><a href="https://github.com/hapnesbitt/tidegate">Get the code</a></p>
 </header>
-<main class="wrap">
-  <p class="note"><strong>Not affiliated with Proofpoint.</strong> Tidegate is an independent project. It is not affiliated with, endorsed by or connected to Proofpoint, Inc. or any other email security vendor. All trademarks belong to their owners.</p>
+<main id="main">
 
-  <h2>What it does</h2>
-  <div class="grid">
-    <div class="card"><h3>Filters every message</h3><p>Rspamd checks for spam and checks SPF, DKIM and DMARC. ClamAV scans attachments, and phishing feeds check every link.</p></div>
-    <div class="card"><h3>Quarantine and daily digest</h3><p>Held spam shows up in one email per person each day. Each message has a Release button, so people fix their own false positives.</p></div>
-    <div class="card"><h3>Impostor warnings</h3><p>It catches look-alike domains, your own domain faked, and your CEO's name on mail from outside. Clear cases are held, and doubtful ones get a warning.</p></div>
-    <div class="card"><h3>Allow, block and log</h3><p>Allow and block lists can't be fooled by a faked address. A searchable log shows every message and why it was handled as it was.</p></div>
-  </div>
+<section class="show">
+<div><h2>The boss did not send that</h2>
+<p>“Are you at your desk? I need six gift cards.” The name is right. The address is off by one character.</p>
+<p>Tidegate looks for the tricks people miss: a borrowed name, a look-alike address, your own domain faked, and replies sent to a free mailbox. Clear cases are held. Doubtful ones are delivered and marked.</p>
+<p>Every held message comes with its reasons in plain English.</p></div>
+<figure><div class="shot"><picture><source media="(max-width:40rem)" srcset="img/held-message-phone.webp" width="780" height="620"><img src="img/held-message.webp" width="1640" height="1330" alt="A held message in Tidegate, called Quick favor before noon. It is marked Possible impostor. The reasons: it uses the director’s name from an outside address, the domain has a 1 in place of an l, and replies would go to a free email account."></picture></div>
+<figcaption>A real Tidegate screen, with a made-up school and made-up mail.</figcaption></figure>
+</section>
 
-  <h2>How it works</h2>
-  <p>Tidegate sits in front of your mail server: Microsoft 365, Google Workspace, Exchange or Postfix. It is built from proven open-source parts. Postfix receives the mail, Rspamd scores it, ClamAV scans it, and a small Python service decides what to do and runs the quarantine pages. One command starts it, and it needs about 1.5 GB of memory.</p>
-  <pre>git clone https://github.com/hapnesbitt/tidegate.git
-cd tidegate
-sudo ./tidegate demo     # try it with made-up mail
-sudo ./tidegate          # set it up for your domain</pre>
-  <p>The <a href="https://github.com/hapnesbitt/tidegate/blob/main/docs/start-here.md">one-page guide</a> takes it from there, step by step.</p>
-  <p>Already running Postfix? Keep it as the front door and add Tidegate behind it. The <a href="https://github.com/hapnesbitt/tidegate/blob/main/docs/existing-postfix.md">guide</a> covers the three changes, a fail-open path and a rollback.</p>
+<section class="show">
+<div><h2>People can rescue their own mail</h2>
+<p>Sometimes a filter gets it wrong. Each morning, anyone with held spam gets one email listing it. If a message is real, they choose Release.</p>
+<p>Viruses, phishing and impostors are not on that list. Only the person in charge can release those.</p></div>
+<figure><div class="shot"><picture><source media="(max-width:40rem)" srcset="img/daily-digest-phone.webp" width="780" height="1160"><img src="img/daily-digest.webp" width="1360" height="1040" loading="lazy" alt="The daily email from Tidegate. It lists three held messages, each with the sender, the subject and a Release button. One is a book fair the reader may want."></picture></div>
+<figcaption>The daily email. The book fair looks real, so this reader can release it.</figcaption></figure>
+</section>
 
-  <h2>Status</h2>
-  <p>Version 0.1 is the first release, tested end to end in a lab. Next on the list is a DMARC report dashboard, then link checks at click time.</p>
+<section>
+<h2>How it works</h2>
+<ol>
+<li><strong>Mail arrives at Tidegate first.</strong> You change one setting where you manage your domain name. You can change it back at any time.</li>
+<li><strong>It checks each message.</strong> Is the sender who they say they are? Is there a virus? Is a link on a list of known traps? Does it look like spam?</li>
+<li><strong>Good mail goes on to your mail server.</strong> Bad mail is held, and a log shows what happened to every message.</li>
+</ol>
+<p>At first, spam is only marked, not held. You can check its judgment before you turn holding on.</p>
+<p>The checking is done by free tools that mail servers have relied on for years: Postfix, Rspamd and ClamAV. Tidegate joins them together and adds the impostor checks, the held mail and the daily email.</p>
+</section>
 
-  <h2>Free, and staying free</h2>
-  <p>Tidegate's code is under the Apache License 2.0, so you can use it, change it and share it, including at work. It runs Postfix, Rspamd, ClamAV, Valkey and Unbound unchanged, each under its own free license.</p>
+<section>
+<h2>Is it right for you?</h2>
+<div class="two">
+<div><h3>A good fit</h3><ul>
+<li>A school, nonprofit or small business with its own email domain</li>
+<li>Someone who is comfortable running a Linux server</li>
+<li>You want mail checked on your own machine, not in someone else’s cloud</li>
+<li>You already run Postfix and want better filtering behind it</li></ul></div>
+<div><h3>Not yet</h3><ul>
+<li>You need a company to call at 2 a.m.</li>
+<li>You need links checked at the moment someone clicks</li>
+<li>You need attachments opened in a safe test area first</li>
+<li>You need outgoing mail checked for private data</li></ul></div>
+</div>
+</section>
+
+<section>
+<h2>What it costs</h2>
+<p>Tidegate is free, for work too. There is no paid version. You provide:</p>
+<ul>
+<li>A Linux server with an Intel or AMD processor, 4 GB of memory and 10 GB of free disk</li>
+<li>A fixed internet address that is allowed to send and receive mail</li>
+<li>Some time to set it up, and a look at the log now and then</li>
+</ul>
+</section>
+
+<section>
+<h2>What is proven, and what is not</h2>
+<ul>
+<li><strong>In daily use.</strong> It has filtered the mail for arc-codex.com since November 18, 2026. That is one small domain.</li>
+<li><strong>Tested in the open.</strong> All 89 checks passed on November 18, 2026. <a href="https://github.com/hapnesbitt/tidegate/blob/main/docs/testing.md">Read the test results</a>.</li>
+<li><strong>Still young.</strong> This is version 0.1. It should work with Google Workspace and Microsoft 365, but it has not been tested with live accounts there. Try it on a spare domain first.</li>
+<li><strong>Not perfect.</strong> No filter catches everything. People still need to stop and think before they click or pay.</li>
+</ul>
+</section>
+
+<section>
+<h2>Common questions</h2>
+<dl>
+<div><dt>Does anyone else see our mail?</dt><dd>No. Messages are checked and stored on your server. To check a sender or a link, Tidegate looks up its address on public blocklists, as other spam filters do. It never sends out the message.</dd></div>
+<div><dt>What if Tidegate stops working?</dt><dd>Mail waits and is delivered when it is back. If Tidegate runs behind your own Postfix, you can choose to have mail arrive unchecked instead.</dd></div>
+<div><dt>Can someone release a virus by accident?</dt><dd>Not from the daily email. It lists only spam, and opening a link there releases nothing until you press the button.</dd></div>
+<div><dt>Can we turn it off?</dt><dd>Yes. Put your old mail setting back, and leave Tidegate on for a day so waiting mail gets through.</dd></div>
+</dl>
+</section>
+
+<section>
+<h2>Try it before you trust it</h2>
+<p>The demo sends made-up mail through a made-up school. It never touches your real email, and one command removes it.</p>
+<p class="go"><a href="https://github.com/hapnesbitt/tidegate/blob/main/docs/start-here.md">Start here</a><a href="https://github.com/hapnesbitt/tidegate/issues">Ask a question or report a problem</a></p>
+</section>
 </main>
-<footer class="wrap">
-  Tidegate is built by Ross Nesbitt in his home lab. It is not affiliated with Proofpoint, Inc., Microsoft, Google or any other company. Questions and bug reports: <a href="https://github.com/hapnesbitt/tidegate/issues">GitHub issues</a>.
+<footer>
+<p>Tidegate is made by <a href="https://ross.arc-codex.com">Ross Nesbitt</a>, who spent about 12 years helping companies fix their email security, and built with AI. Its code is free under the Apache License 2.0.</p>
+<p>Tidegate is an independent project. It is not affiliated with or endorsed by Proofpoint, Inc., Microsoft, Google or any other company. All trademarks belong to their owners.</p>
 </footer>
-</body>
-</html>
+</div></body></html>
