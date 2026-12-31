@@ -10,7 +10,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from tidegate import banner, digest, filter as mail_filter, headers, impostor, links, render_postfix, scheduler, starter, verdict, web
+from tidegate import banner, digest, filter as mail_filter, headers, impostor, links, render_postfix, rspamd as rspamd_api, scheduler, starter, verdict, web
 from tidegate.config import DEFAULTS, _merge, _namespace, _validate
 from tidegate.store import Store, pattern_matches
 
@@ -103,6 +103,23 @@ class Impostor(unittest.TestCase):
         self.assertEqual(self.analyze('"ceo@example.com" <x@evil.example>').get("display_name_address"), "high")
         self.assertEqual(self.analyze('"ceo@example.com" <x@service.example>', symbols={"DMARC_POLICY_ALLOW"})
                          .get("display_name_address"), "medium")
+
+    def test_someone_elses_dkim_signature_does_not_vouch_for_you(self):
+        def analyze(signed_by, envelope="example.com", symbols=("R_SPF_SOFTFAIL", "R_DKIM_ALLOW"), frm="CEO <ceo@example.com>"):
+            return {f.code: f.severity for f in impostor.analyze(from_header=frm, reply_to=None, symbols=symbols,
+                                                                 own_domains=["example.com"], envelope_domain=envelope,
+                                                                 dkim_domains=signed_by)}
+        self.assertEqual(analyze(["evil.example"]), {"own_domain_unproven": "medium"})      # a warning, never held
+        self.assertEqual(analyze(["example.com"]), {})                                      # forwarded, your signature intact
+        self.assertEqual(analyze(["fwd.example", "mail.example.com"]), {})
+        self.assertEqual(analyze(["lists.example"], envelope="lists.example"), {})          # through a mailing list
+        self.assertEqual(analyze(["lists.example"], symbols=("R_SPF_ALLOW", "R_DKIM_ALLOW")), {})
+        self.assertEqual(analyze(["mailer.example"], symbols=("R_SPF_FAIL", "R_DKIM_ALLOW", "DMARC_POLICY_ALLOW")), {})
+        self.assertEqual(analyze(["other.example"], frm="Ann <ann@other.example>"), {})
+        self.assertEqual(analyze([]), {})       # Rspamd named no domain: as before
+        self.assertEqual(rspamd_api.dkim_domains({"symbols": {"R_DKIM_ALLOW": {"options": ["Example.com:s=k1", "b.example:s=2"]}}}),
+                         ["example.com", "b.example"])
+        self.assertEqual(rspamd_api.dkim_domains({}), [])
 
     def test_from_lines_that_break_the_rules(self):
         """Mail programs still show these, so the checks must read them too."""

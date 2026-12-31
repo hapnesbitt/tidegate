@@ -15,7 +15,7 @@ Status: **0.1, first release.** It works and is tested (see [Testing](#testing))
 - **Filters incoming mail** with Rspamd (hundreds of spam rules, SPF, DKIM, DMARC, DNS blocklists, Bayes learning) and ClamAV.
 - **Quarantine with a daily digest.** Held spam is listed in one email per person per day. Each entry has a **Release** button. Opening a link only shows a confirmation page, so the link scanners in many mail systems can't release mail by accident.
 - **Impostor warnings** (business email compromise):
-  - your own domain faked (DMARC or SPF failed),
+  - your own domain faked (DMARC or SPF failed). This works well only when your domain publishes a DMARC record: without one, a faker who uses their own envelope address looks the same as a mailing list,
   - a protected person's name (your CEO, say) used on mail from outside,
   - look-alike domains (`examp1e.com`, `exarnple.com`, `example-billing.com`, `example.co`, and lookalikes in other alphabets),
   - an address written into the display name,

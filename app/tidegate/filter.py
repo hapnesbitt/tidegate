@@ -91,7 +91,8 @@ def process(raw: bytes, args) -> int:
     if cfg.impostor.enabled and not failed:
         findings = impostor.analyze(from_header=info["from_all"], reply_to=info["reply_to"], symbols=result["symbols"].keys(),
                                     own_domains=cfg.gateway.domains, protected_domains=cfg.impostor.protected_domains,
-                                    vip_names=cfg.impostor.vip_names, extra_freemail=cfg.impostor.freemail_domains)
+                                    vip_names=cfg.impostor.vip_names, extra_freemail=cfg.impostor.freemail_domains,
+                                    envelope_domain=impostor.domain_of(sender), dkim_domains=rspamd.dkim_domains(result))
     hits = st.policy_hits({"envelope": sender, "from": from_addr}, rcpt)
     v = verdict.decide(result, findings, hits, cfg, envelope_domain=impostor.domain_of(sender),
                        from_domain=impostor.domain_of(from_addr))

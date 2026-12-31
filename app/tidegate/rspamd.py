@@ -55,6 +55,12 @@ def milter_changes(result: dict) -> tuple[list[tuple[str, str]], set[str]]:
     return add, remove
 
 
+def dkim_domains(result: dict) -> list[str]:
+    """Domains whose DKIM signature passed. Rspamd lists them as "example.com:s=selector"."""
+    symbol = (result.get("symbols") or {}).get("R_DKIM_ALLOW") or {}
+    return [str(option).split(":", 1)[0].lower() for option in symbol.get("options") or []]
+
+
 def top_symbols(result: dict, limit: int = 15) -> list[dict]:
     syms = result.get("symbols") or {}
     rows = [{"name": name, "score": round(float(s.get("score", 0.0)), 2), "options": (s.get("options") or [])[:3]}

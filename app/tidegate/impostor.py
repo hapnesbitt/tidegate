@@ -160,8 +160,10 @@ def name_tokens(text: str) -> list[str]:
 
 
 def analyze(*, from_header: str | list[str] | None, reply_to: str | None, symbols: set[str] | list[str], own_domains: list[str],
-            protected_domains: list[str] = (), vip_names: list[str] = (), extra_freemail: list[str] = ()) -> list[Finding]:
-    """FROM_HEADER may be a list: a message can carry several From lines, and mail programs differ in which one they show."""
+            protected_domains: list[str] = (), vip_names: list[str] = (), extra_freemail: list[str] = (),
+            envelope_domain: str = "", dkim_domains: list[str] | None = None) -> list[Finding]:
+    """FROM_HEADER may be a list: a message can carry several From lines, and mail programs differ in which one they show.
+    DKIM_DOMAINS are the domains whose DKIM signature passed; None when they are not known."""
     headers = [from_header] if isinstance(from_header, str) else list(from_header or [])
     per_header = [addresses(h) or [(decode(h).strip(), "")] for h in headers if h.strip()]     # a name alone counts too
     checked: list[tuple[str, str]] = []        # the first sender of each From line; the same address twice counts once
@@ -173,6 +175,15 @@ def analyze(*, from_header: str | list[str] | None, reply_to: str | None, symbol
         findings.append(Finding("many_from", "medium", "The message names more than one sender in its From line."))
     for display, addr in checked:
         findings += _check_sender(display, addr, reply_to, set(symbols), own_domains, protected_domains, vip_names, extra_freemail)
+    # Your own domain in From and as the envelope sender, SPF failed, and the only DKIM signature is another domain's: that
+    # signature doesn't vouch for you. With DMARC published, rule 1 has settled it. A warning, because forwarded mail of a domain
+    # that lets its mail provider sign can look the same. Mailing lists use their own envelope sender, so they are not affected.
+    own = {d.lower() for d in own_domains}
+    if (dkim_domains and same_org(envelope_domain, own) and any(same_org(domain_of(addr), own) for _, addr in checked)
+            and set(symbols) & SPF_FAIL and not set(symbols) & (DMARC_FAIL | {"DMARC_POLICY_ALLOW"})
+            and not any(same_org(d.lower(), own) for d in dkim_domains)):
+        findings.append(Finding("own_domain_unproven", "medium",
+                                f"The sender claims to be from your own domain, but only {dkim_domains[0]} signed the message."))
     return list(dict.fromkeys(findings))
 
 
