@@ -47,9 +47,11 @@ def decode(value: str | None) -> str:
     if not value:
         return ""
     try:
-        return str(make_header(decode_header(value)))
+        value = str(make_header(decode_header(value)))
     except Exception:
-        return value
+        pass
+    # Some charsets (UTF-7) decode to half a character, which neither SQLite nor UTF-8 accepts.
+    return value.encode("utf-8", "replace").decode("utf-8")
 
 
 def addresses(value: str | None) -> list[tuple[str, str]]:

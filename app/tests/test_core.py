@@ -172,6 +172,39 @@ class StoreTests(unittest.TestCase):
             self.assertTrue(st.claim(qid, "test"))
             self.assertFalse(st.claim(qid, "test"))
 
+    @staticmethod
+    def files(st):
+        return [name for _, _, names in os.walk(st.qdir) for name in names]
+
+    def test_text_that_is_not_utf8_can_be_held(self):
+        subject = impostor.decode("=?utf-7?q?+2AA-?= report")
+        subject.encode("utf-8")
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(d)
+            qid = st.quarantine_add(b"x", sender="a\udcff@b.example", recipient="bob@example.com", subject="\ud800",
+                                    category="spam", reasons=["\udcff"], symbols=[])
+            self.assertEqual(st.quarantine_get(qid)["status"], "held")
+            st.log_message(verdict="deliver", subject="\ud800", reasons=["ok"])
+
+    def test_failed_index_write_leaves_no_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(d)
+            for _ in range(3):
+                with self.assertRaises(Exception):
+                    st.quarantine_add(b"x", sender="a@b.example", recipient=None, category="spam")   # recipient is NOT NULL
+            self.assertEqual(self.files(st), [])
+
+    def test_cleanup_removes_unlisted_files_only_when_old(self):
+        now = time.time()
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(d)
+            held = st.quarantine_get(st.quarantine_add(b"held", recipient="bob@example.com", category="spam"))
+            old, new = st._write_file(b"old"), st._write_file(b"new")
+            for path, days in ((held["path"], 40), (old, 40), (new, 2)):    # the held one is listed as new: the index decides
+                os.utime(os.path.join(st.qdir, path), (now - days * 86400,) * 2)
+            self.assertEqual(st.cleanup(30, 30, now), (1, 0))
+            self.assertEqual(sorted(self.files(st)), sorted(os.path.basename(p) for p in (held["path"], new)))
+
     def test_patterns(self):
         self.assertTrue(pattern_matches("example.org", "a@example.org"))
         self.assertFalse(pattern_matches("example.org", "a@sub.example.org"))
