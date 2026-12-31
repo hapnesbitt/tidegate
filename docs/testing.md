@@ -64,7 +64,7 @@ The README was followed on a stock Ubuntu 24.04 machine with nothing on it, and 
 - **Trusted front server:** Tidegate trusts the server in front of it fully. Otherwise a message Tidegate refused
   (say, for a malformed sender address) would go around the filter by the fail-open path.
 - **Rspamd hardening:** Rspamd's defaults let anything on the network ask it to scan a file path, so that is now off,
-  and its controller and proxy listen inside the container only. Its task timeout was raised above the virus-scan timeout.
+  and its controller and proxy listen inside the container only. Its task timeout was raised above the virus-scan timeout (2026-12-30: above both tries of the scan).
 - **Test data:** a "clean" test message from example.net scored 9.8. example.net's real SPF and DMARC records reject
   mail from the test address, so the score was correct and the test data was wrong. The tests now use .test domains,
   which have no DNS records.
