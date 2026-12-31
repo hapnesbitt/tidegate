@@ -396,6 +396,38 @@ class Banner(unittest.TestCase):
         self.assertIsNone(banner.add(b"Content-Type: multipart/signed; boundary=Y\n\n--Y--\n", ["x"]))
 
 
+    def test_other_bytes_stay_as_they_were(self):
+        long_id = b"<" + b"a" * 90 + b"@b.example>"
+        head = (b"From: =?utf-8?q?J=C3=B6rg?= <a@b.example>\nIn-Reply-To: " + long_id + b"\nReferences: " + long_id + b"\n"
+                b"List-Unsubscribe: <https://b.example/u?" + b"x" * 90 + b">\nSubject: Caf\xc3\xa9 " + b"word " * 30 + b"\n"
+                b"MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=X\n")
+        file = (b"Content-Type: application/pdf\nContent-Transfer-Encoding: base64\n"
+                b"Content-Disposition: attachment; filename*=UTF-8''" + b"%C3%A9" * 30 + b".pdf\n\n" + b"QUJD" * 19 + b"\nQUI=\n")
+        raw = head + b"\n--X\nContent-Type: text/plain; charset=utf-8\n\nCaf\xc3\xa9\n--X\n" + file + b"--X--\n"
+        out = banner.add(raw, ["w"]).replace(b"\r\n", b"\n")
+        self.assertIn(b"impostor", out)
+        for line in head.splitlines():
+            self.assertIn(line, out)
+        self.assertIn(file, out)
+        text = email.message_from_bytes(out, policy=email.policy.default).get_body(("plain",)).get_content()
+        self.assertTrue(text.endswith("Caf\u00e9\n"))
+
+    def test_left_alone_when_a_change_would_do_damage(self):
+        signed = (b"Content-Type: multipart/signed; boundary=S\n\n--S\nContent-Type: text/plain\n\nsigned\n--S\n"
+                  b"Content-Type: application/pgp-signature\n\nSIG\n--S--\n")
+        for raw in (b"Content-Type: text/plain\n\nCaf\xc3\xa9\n",                                   # 8-bit text, no charset named
+                    b"Subject: x\n\nCaf\xc3\xa9\n",
+                    b"Content-Type: text/plain; charset=no-such\n\nhi\n",
+                    b"Content-Type: multipart/mixed; boundary=X\n\n--X\n" + signed + b"\n--X\nContent-Type: text/plain\n\nlist footer\n--X--\n"):
+            self.assertIsNone(banner.add(raw, ["w"]), raw)
+
+    def test_a_forwarded_message_is_not_changed(self):
+        inner = b"Content-Type: message/rfc822\n\nFrom: z@z.example\nSubject: inner\n\noriginal text\n"
+        out = banner.add(b"Content-Type: multipart/mixed; boundary=X\n\n--X\n" + inner + b"--X\nContent-Type: text/plain\n\nsee attached\n--X--\n", ["w"])
+        self.assertIn(inner, out.replace(b"\r\n", b"\n"))
+        self.assertIn(b"impostor", out)
+
+
 class PlainResult(unittest.TestCase):
     def test_every_verdict_reads_as_words(self):
         for stored, words in {"deliver": "Delivered", "deliver+warn": "Delivered: with a warning",

@@ -24,15 +24,32 @@ def _html(warnings: list[str]) -> str:
             f"<strong>{html.escape(TITLE)}</strong>{items}<br>{html.escape(ADVICE)}</td></tr></table>")
 
 
+def _readable(part) -> str | None:
+    """The part's text, or None when its bytes don't fit the charset it names: writing it back would lose letters."""
+    try:
+        return part.get_payload(decode=True).decode(part.get_content_charset("us-ascii"))
+    except (LookupError, UnicodeDecodeError):
+        return None
+
+
+def _own_parts(msg):
+    """The message's parts, without those of a message attached to it."""
+    yield msg
+    if msg.is_multipart() and msg.get_content_type() != "message/rfc822":
+        for part in msg.get_payload():
+            yield from _own_parts(part)
+
+
 def add(raw: bytes, warnings: list[str]) -> bytes | None:
     """RAW with the banner in its first plain-text and HTML parts, or None when the message can't safely be changed."""
     try:
         msg = email.message_from_bytes(raw, policy=email.policy.default)
-        if msg.get_content_type() in SIGNED_OR_SEALED:
+        parts = list(_own_parts(msg))
+        if any(part.get_content_type() in SIGNED_OR_SEALED for part in parts):
             return None
         text_part = html_part = None
-        for part in msg.walk():
-            if part.is_multipart() or part.get_content_disposition() == "attachment":
+        for part in parts:
+            if part.is_multipart() or part.get_content_disposition() == "attachment" or part.get_filename():
                 continue
             ctype = part.get_content_type()
             if ctype == "text/plain" and text_part is None:
@@ -41,6 +58,8 @@ def add(raw: bytes, warnings: list[str]) -> bytes | None:
                 html_part = part
         if text_part is None and html_part is None:
             return None
+        if any(part is not None and _readable(part) is None for part in (text_part, html_part)):
+            return None
         if text_part is not None:
             text_part.set_content(_plain(warnings) + text_part.get_content(), subtype="plain", charset="utf-8")
         if html_part is not None:
@@ -48,6 +67,6 @@ def add(raw: bytes, warnings: list[str]) -> bytes | None:
             m = re.search(r"<body[^>]*>", body, re.I)
             body = body[:m.end()] + _html(warnings) + body[m.end():] if m else _html(warnings) + body
             html_part.set_content(body, subtype="html", charset="utf-8")
-        return msg.as_bytes(policy=email.policy.SMTP)
+        return msg.as_bytes(policy=email.policy.SMTPUTF8.clone(refold_source="none"))     # headers go out as they came in
     except Exception:
         return None
