@@ -160,7 +160,7 @@ The end-to-end checks use the standard GTUBE and EICAR test strings and made-up 
 
 ## Monitoring
 
-`ops/textfile_probe.py` reads Tidegate's queue, the last day's results and held mail. It writes Prometheus metrics for node-exporter's textfile collector and prints one status line (OK, HELD, STUCK or DOWN), which you can send to a status board. Run it from cron every 5 minutes on the Docker host. Alert on `tidegate_queue_oldest_age_seconds` (mail waiting inside Tidegate) and `tidegate_up`. Behind an existing Postfix, `--front-postfix` also watches that Postfix's queue for your domains. It reports only counts and the sender domains of held mail: never addresses, names or subjects.
+`ops/textfile_probe.py` reads Tidegate's queue, the last day's results and held mail. It writes Prometheus metrics for node-exporter's textfile collector and prints one status line (OK, REVIEW, HELD, UNSCANNED, STUCK or DOWN), which you can send to a status board. Run it from cron every 5 minutes on the Docker host. Alert on `tidegate_queue_oldest_age_seconds` (mail waiting inside Tidegate) and `tidegate_up`, and with `fail_mode = "open"` also on `tidegate_messages_24h{result="unscanned"}`. Behind an existing Postfix, `--front-postfix` also watches that Postfix's queue for your domains. It reports only counts and the sender domains of held mail: never addresses, names or subjects.
 
 ## Security notes
 
