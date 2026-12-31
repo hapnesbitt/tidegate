@@ -167,7 +167,7 @@ The end-to-end checks use the standard GTUBE and EICAR test strings and made-up 
 - **The admin console listens on 127.0.0.1 only.** Reach it through SSH or a VPN. Sign-in uses a scrypt password hash, and failed attempts are throttled. Cookies are `HttpOnly` and `SameSite=Strict`, and every form has a CSRF token.
 - **Release links are the credential.** They are HMAC-signed, expire after `link_days` (14 by default), name one message and one person, and only release on a button press. Viruses, phishing and impostor messages can't be released from a link.
 - **Message content is never rendered.** The console shows held mail as plain text and never fetches its links or images. Pages send a strict Content-Security-Policy and `Referrer-Policy: no-referrer`.
-- **Nothing is lost on errors.** Any filter error makes Postfix retry later. Held mail is synced to disk before Postfix is told it is done.
+- **Nothing is lost on errors.** Any filter error makes Postfix retry, for up to five days. Held mail is synced to disk before Postfix is told it is done.
 - **What leaves the server:** DNS lookups of sender addresses, IPs and link domains against blocklists (standard for every spam filter), daily ClamAV signature downloads, and the OpenPhish feed download. Rspamd's public fuzzy-hash check is **off**, so no hashes of message text are sent anywhere.
 - **Banners change messages.** A banner (and any change to the body or subject) breaks the sender's DKIM signature. Leave `impostor.banner` off unless your mail server trusts the gateway (Microsoft 365: Enhanced Filtering for Connectors; or ARC sealing in Rspamd). Warning headers alone don't affect DKIM.
 - **Secrets** live only in `.env` (git-ignored). Rotate `TIDEGATE_SECRET_KEY` to cancel every outstanding link.

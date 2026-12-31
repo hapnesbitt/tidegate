@@ -3,10 +3,11 @@ import os
 import re
 import tempfile
 import time
+import tracemalloc
 import unittest
 from types import SimpleNamespace
 
-from tidegate import banner, headers, impostor, links, render_postfix, starter, verdict, web
+from tidegate import banner, filter as mail_filter, headers, impostor, links, render_postfix, starter, verdict, web
 from tidegate.config import DEFAULTS, _merge, _namespace, _validate
 from tidegate.store import Store, pattern_matches
 
@@ -148,6 +149,27 @@ class Headers(unittest.TestCase):
     def test_unicode_value(self):
         out = headers.edit(b"Subject: x\n\nb", add=[("X-Tidegate-Warning", "Ünïcode name")])
         self.assertIn(b"=?utf-8?", out.split(b"\n")[0])
+
+
+class Summary(unittest.TestCase):
+    HEAD = b"From: Ann <ann@b.example>\nReply-To: r@b.example\nSubject: photos\n of us\nMessage-ID: <1@b.example>\n"
+
+    def test_reads_headers_only(self):
+        info = mail_filter.summary(self.HEAD + b"\nSubject: not this one\n")
+        self.assertEqual((info["from_raw"], info["reply_to"], info["message_id"]),
+                         ("Ann <ann@b.example>", "r@b.example", "<1@b.example>"))
+        self.assertNotIn("not this", info["subject"])
+        self.assertEqual(mail_filter.summary(self.HEAD)["reply_to"], "r@b.example")    # no body at all
+
+    def test_memory_does_not_grow_with_the_body(self):
+        raw = self.HEAD + b"\n" + b"QUJD" * 19 * 100_000
+        tracemalloc.start()
+        try:
+            mail_filter.summary(raw)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 2 * len(raw))
 
 
 class Links(unittest.TestCase):

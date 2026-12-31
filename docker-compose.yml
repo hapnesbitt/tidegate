@@ -24,7 +24,9 @@ services:
       tidegate:
         ipv4_address: ${TIDEGATE_MTA_IP:-172.31.240.25}
     depends_on: [rspamd]
-    mem_limit: 256m
+    # The filter needs about 30 MB plus 6 MB for each MB of mail (twice that when it adds a banner), and up to
+    # gateway.filter_processes (4) run at once. This covers four 25 MB messages. A filter that runs out is retried.
+    mem_limit: 768m
     healthcheck:
       test: ["CMD", "postfix", "status"]
       interval: 30s

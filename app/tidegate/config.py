@@ -20,7 +20,7 @@ DEFAULTS: dict = {
         "routes": {},                 # per-domain next hop, e.g. {"example.org" = "[10.0.0.9]:25"}
         "valid_recipients": [],       # optional: only these addresses are accepted (stops backscatter)
         "outbound": "bounces",        # "bounces": Postfix may send non-delivery reports; "none": nothing leaves for other domains
-        "soft_bounce": False,         # true: never bounce, keep undeliverable mail queued (use when another MTA sits in front)
+        "soft_bounce": False,         # true: retry refused mail (for five days, then it expires); use when another MTA sits in front
         "xclient_hosts": [],          # test labs only: clients allowed to claim another address with XCLIENT
         "xforward_hosts": [],         # an MTA in front that forwards the original client's address with XFORWARD
         "message_size_limit": 26214400,

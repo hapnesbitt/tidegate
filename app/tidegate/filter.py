@@ -36,7 +36,8 @@ def _text(value) -> str:
 
 
 def summary(raw: bytes) -> dict:
-    msg = BytesParser(policy=policy.compat32).parsebytes(raw, headersonly=True)
+    # Only the header block: the parser copies whatever it is given several times over, about 10 MB for each MB of mail.
+    msg = BytesParser(policy=policy.compat32).parsebytes(headers.block(raw), headersonly=True)
     from_raw = _text(msg.get("From"))
     return {
         "from_raw": from_raw,
@@ -132,9 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--client-hostname", default="")
     p.add_argument("--queue-id", default="")
     args = p.parse_args(argv)
-    raw = sys.stdin.buffer.read()
     try:
-        return process(raw, args)
+        return process(sys.stdin.buffer.read(), args)
     except Exception as e:
         log(f"{args.queue_id}: filter error, deferred: {e!r}")
         traceback.print_exc(file=sys.stderr)

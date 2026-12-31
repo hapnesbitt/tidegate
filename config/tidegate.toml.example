@@ -7,7 +7,7 @@ next_hop = "[mail.example.com]:25"      # example: your mail server; [brackets] 
 # routes = { "example.org" = "example-org.mail.protection.outlook.com" }   # per-domain next hops
 valid_recipients = []                   # optional list of real addresses; others are refused at the door
 outbound = "bounces"                    # "none" in a test lab: nothing is sent to other domains
-soft_bounce = false                     # true keeps undeliverable mail queued instead of bouncing it
+soft_bounce = false                     # true retries refused mail (for five days) instead of bouncing it at once
 xclient_hosts = []                      # test labs only
 xforward_hosts = []                     # set when another MTA sits in front and forwards the client's address
 

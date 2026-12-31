@@ -26,7 +26,7 @@ hostname = "tidegate.internal"
 domains = ["example.com"]
 next_hop = "[172.31.240.1]:25"    # your Postfix, reached from the container through the Docker bridge
 outbound = "none"                 # Tidegate sends nothing to other domains
-soft_bounce = true                # never bounce: anything undeliverable stays queued
+soft_bounce = true                # a refusal becomes a retry; see "Mail that can't be delivered" below
 xforward_hosts = ["172.31.240.1"] # your Postfix passes on the original sender's address (XFORWARD)
 
 [filter]
@@ -101,6 +101,12 @@ If a firewall on the server filters port 25, it must let the `mta` container (17
 - New mail from outside carries an `X-Tidegate-Verdict` header, and appears in Tidegate's message log.
 - `docker compose logs mta` shows `postfix/tidegate` lines; your Postfix's log shows `relay=127.0.0.1[127.0.0.1]:2525`.
 - Mail sent by local programs has no `X-Tidegate-Verdict` header.
+
+### Mail that can't be delivered
+
+Tidegate keeps trying for **five days** (Postfix's `maximal_queue_lifetime`). `soft_bounce` does not change that. After five
+days Postfix gives up, and with `outbound = "none"` the sender gets no notice either, so the message is gone. Watch the age of
+the oldest waiting message ([monitoring](../README.md#monitoring)): it is the only warning.
 
 ## Roll back
 
