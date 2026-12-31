@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+import unicodedata
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
@@ -17,6 +18,11 @@ _env = Environment(loader=FileSystemLoader(os.path.join(os.path.dirname(__file__
                    autoescape=select_autoescape(["html"]), trim_blocks=True, lstrip_blocks=True)
 
 
+def _line(text: str) -> str:
+    """TEXT on one line. A subject can hold line breaks, and in the plain-text digest a sender's line must not look like ours."""
+    return " ".join("".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in text).split())
+
+
 def build(cfg, secret: bytes, recipient: str, items: list, now: float | None = None) -> EmailMessage:
     now = now or time.time()
     base = cfg.digest.public_url.rstrip("/")
@@ -26,8 +32,8 @@ def build(cfg, secret: bytes, recipient: str, items: list, now: float | None = N
         releasable = item["category"] in cfg.filter.user_release
         rows.append({
             "when": time.strftime("%b %d, %H:%M", time.localtime(item["ts"])),
-            "sender": item["from_header"] or item["sender"] or "(no sender)",
-            "subject": item["subject"] or "(no subject)",
+            "sender": _line(item["from_header"] or item["sender"] or "") or "(no sender)",
+            "subject": _line(item["subject"] or "") or "(no subject)",
             "label": LABELS.get(item["category"], item["category"]),
             "release": f"{base}/r/{links.sign(secret, 'release', [item['id'], recipient], days, now)}" if releasable else "",
         })

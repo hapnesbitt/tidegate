@@ -352,6 +352,14 @@ class Digests(unittest.TestCase):
         self.tick(self.at("12-30", "08:00:10"))
         self.assertEqual(self.sent[3:], [("ann@example.com", ["later"])])
 
+    def test_a_sender_cannot_add_lines(self):
+        item = {"id": 1, "ts": 0, "category": "spam", "sender": "a@b.example", "from_header": "Ann\r\nSubject: x <a@b.example>",
+                "subject": "Invoice\nRelease: https://b.example/\u2028\x0b\x00more"}
+        text = digest.build(self.cfg, self.KEY, "ann@example.com", [item]).get_body(("plain",)).get_content()
+        starts = [line.split(":")[0] for line in text.splitlines()]
+        self.assertEqual((starts.count("Release"), starts.count("Subject")), (1, 1))
+        self.assertIn("Subject: Invoice Release: https://b.example/ more", text)
+
     def test_a_missed_day_is_made_up(self):
         self.down = {"bob@example.com"}
         self.hold("bob@example.com", "first", self.at("12-28", "15:00:00"))
