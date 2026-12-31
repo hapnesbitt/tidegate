@@ -9,7 +9,7 @@ from . import headers
 def reinject(raw: bytes, sender: str, recipients: list[str], host: str, port: int, timeout: float = 60) -> None:
     data = headers.to_crlf(raw)
     mail_options = []
-    if any(b > 127 for b in data):
+    if not data.isascii():
         mail_options.append("BODY=8BITMIME")
     if not all(a.isascii() for a in [sender] + recipients):
         mail_options.append("SMTPUTF8")

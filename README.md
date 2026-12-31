@@ -17,7 +17,7 @@ Status: **0.1, first release.** It works and is tested (see [Testing](#testing))
 - **Filters incoming mail** with Rspamd (hundreds of spam rules, SPF, DKIM, DMARC, DNS blocklists, Bayes learning) and ClamAV.
 - **Quarantine with a daily digest.** Held spam is listed in one email per person per day. Each entry has a **Release** button. Opening a link only shows a confirmation page, so the link scanners in many mail systems can't release mail by accident.
 - **Impostor warnings** (business email compromise):
-  - your own domain faked (DMARC or SPF failed),
+  - your own domain faked (DMARC or SPF failed). This works well only when your domain publishes a DMARC record: without one, a faker who uses their own envelope address looks the same as a mailing list,
   - a protected person's name (your CEO, say) used on mail from outside,
   - look-alike domains (`examp1e.com`, `exarnple.com`, `example-billing.com`, `example.co`, and lookalikes in other alphabets),
   - an address written into the display name,
@@ -162,14 +162,14 @@ The end-to-end checks use the standard GTUBE and EICAR test strings and made-up 
 
 ## Monitoring
 
-`ops/textfile_probe.py` reads Tidegate's queue, the last day's results and held mail. It writes Prometheus metrics for node-exporter's textfile collector and prints one status line (OK, HELD, STUCK or DOWN), which you can send to a status board. Run it from cron every 5 minutes on the Docker host. Alert on `tidegate_queue_oldest_age_seconds` (mail waiting inside Tidegate) and `tidegate_up`. Behind an existing Postfix, `--front-postfix` also watches that Postfix's queue for your domains. It reports only counts and the sender domains of held mail: never addresses, names or subjects.
+`ops/textfile_probe.py` reads Tidegate's queue, the last day's results and held mail. It writes Prometheus metrics for node-exporter's textfile collector and prints one status line (OK, REVIEW, HELD, UNSCANNED, STUCK or DOWN), which you can send to a status board. Run it from cron every 5 minutes on the Docker host. Alert on `tidegate_queue_oldest_age_seconds` (mail waiting inside Tidegate) and `tidegate_up`, and with `fail_mode = "open"` also on `tidegate_messages_24h{result="unscanned"}`. Behind an existing Postfix, `--front-postfix` also watches that Postfix's queue for your domains. It reports only counts and the sender domains of held mail: never addresses, names or subjects.
 
 ## Security notes
 
 - **The admin console listens on 127.0.0.1 only.** Reach it through SSH or a VPN. Sign-in uses a scrypt password hash, and failed attempts are throttled. Cookies are `HttpOnly` and `SameSite=Strict`, and every form has a CSRF token.
 - **Release links are the credential.** They are HMAC-signed, expire after `link_days` (14 by default), name one message and one person, and only release on a button press. Viruses, phishing and impostor messages can't be released from a link.
 - **Message content is never rendered.** The console shows held mail as plain text and never fetches its links or images. Pages send a strict Content-Security-Policy and `Referrer-Policy: no-referrer`.
-- **Nothing is lost on errors.** Any filter error makes Postfix retry later. Held mail is synced to disk before Postfix is told it is done.
+- **Nothing is lost on errors.** Any filter error makes Postfix retry, for up to five days. Held mail is synced to disk before Postfix is told it is done.
 - **What leaves the server:** DNS lookups of sender addresses, IPs and link domains against blocklists (standard for every spam filter), daily ClamAV signature downloads, and the OpenPhish feed download. Rspamd's public fuzzy-hash check is **off**, so no hashes of message text are sent anywhere.
 - **Banners change messages.** A banner (and any change to the body or subject) breaks the sender's DKIM signature. Leave `impostor.banner` off unless your mail server trusts the gateway (Microsoft 365: Enhanced Filtering for Connectors; or ARC sealing in Rspamd). Warning headers alone don't affect DKIM.
 - **Secrets** live only in `.env` (git-ignored). Rotate `TIDEGATE_SECRET_KEY` to cancel every outstanding link.

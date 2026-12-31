@@ -19,6 +19,11 @@ def _split(raw: bytes) -> tuple[bytes, bytes, bytes]:
     return head, eol, rest
 
 
+def block(raw: bytes) -> bytes:
+    """The header block, without the body."""
+    return _split(raw)[0]
+
+
 def _fields(head: bytes) -> list[bytes]:
     fields: list[bytes] = []
     for line in head.splitlines(keepends=True):

@@ -3,7 +3,7 @@
 
 Run it from cron every 5 minutes on the Docker host, as a user allowed to run docker (and postqueue, which any user
 may run). It never changes anything. It writes the metrics file atomically and prints one line that starts with
-OK, REVIEW, HELD, STUCK or DOWN.
+OK, REVIEW, HELD, UNSCANNED, STUCK or DOWN.
 
   python3 ops/textfile_probe.py --textfile /var/lib/node_exporter/textfile/tidegate.prom \\
       [--project tidegate] [--inbound-domain example.com ...] [--front-postfix]
@@ -132,8 +132,13 @@ def probe(a, now: float) -> tuple[list[str], str]:
     where = "in the mail path" if in_path else "standing by, not in the mail path yet"
     if in_path and not up:
         line = "DOWN: Tidegate's mta container is not answering; new mail goes around it (fail-open), mail inside it waits"
+    elif host_items is None:
+        line = "DOWN: this server's Postfix queue could not be read, so mail stuck in it would go unnoticed"
     elif stuck:
         line = "STUCK: " + "; ".join(stuck)
+    elif stats and r["unscanned"]:
+        line = (f"UNSCANNED: {r['unscanned']} of {r['delivered']} messages delivered in 24 h were not scanned (a scanner did not "
+                f"answer); {flow}; {where}")
     elif stats and r["held"]:
         line = (f"HELD: {r['held']} held in 24 h ({held_text}) from {', '.join(stats['held_sender_domains']) or '?'}; "
                 f"{flow}; {where}")
@@ -142,7 +147,7 @@ def probe(a, now: float) -> tuple[list[str], str]:
         # person compares it with the mail that matters before holding is turned on.
         line = f"REVIEW: {r['observed']} in 24 h would have been held (observe mode); {flow}; {where}"
     elif stats:
-        line = f"OK: {where}; 24 h: {flow}; nothing held; queue empty"
+        line = f"OK: {where}; 24 h: {flow}; nothing held; {len(tg_items or [])} in the queue"
     else:
         line = f"OK: {where}; Tidegate is not running" if not in_path else "DOWN: no statistics from Tidegate"
     return m, line

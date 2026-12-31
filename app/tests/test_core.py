@@ -1,12 +1,16 @@
 """Unit tests: python3 -m unittest discover -s app/tests (inside the image: see tests/lab/run.sh)."""
+import email
+import email.policy
 import os
 import re
 import tempfile
 import time
+import tracemalloc
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
-from tidegate import banner, headers, impostor, links, render_postfix, starter, verdict, web
+from tidegate import banner, digest, filter as mail_filter, headers, impostor, links, render_postfix, rspamd as rspamd_api, scheduler, starter, verdict, web
 from tidegate.config import DEFAULTS, _merge, _namespace, _validate
 from tidegate.store import Store, pattern_matches
 
@@ -100,6 +104,75 @@ class Impostor(unittest.TestCase):
         self.assertEqual(self.analyze('"ceo@example.com" <x@service.example>', symbols={"DMARC_POLICY_ALLOW"})
                          .get("display_name_address"), "medium")
 
+    def test_someone_elses_dkim_signature_does_not_vouch_for_you(self):
+        def analyze(signed_by, envelope="example.com", symbols=("R_SPF_SOFTFAIL", "R_DKIM_ALLOW"), frm="CEO <ceo@example.com>"):
+            return {f.code: f.severity for f in impostor.analyze(from_header=frm, reply_to=None, symbols=symbols,
+                                                                 own_domains=["example.com"], envelope_domain=envelope,
+                                                                 dkim_domains=signed_by)}
+        self.assertEqual(analyze(["evil.example"]), {"own_domain_unproven": "medium"})      # a warning, never held
+        self.assertEqual(analyze(["example.com"]), {})                                      # forwarded, your signature intact
+        self.assertEqual(analyze(["fwd.example", "mail.example.com"]), {})
+        self.assertEqual(analyze(["lists.example"], envelope="lists.example"), {})          # through a mailing list
+        self.assertEqual(analyze(["lists.example"], symbols=("R_SPF_ALLOW", "R_DKIM_ALLOW")), {})
+        self.assertEqual(analyze(["mailer.example"], symbols=("R_SPF_FAIL", "R_DKIM_ALLOW", "DMARC_POLICY_ALLOW")), {})
+        self.assertEqual(analyze(["other.example"], frm="Ann <ann@other.example>"), {})
+        self.assertEqual(analyze([]), {})       # Rspamd named no domain: as before
+        self.assertEqual(rspamd_api.dkim_domains({"symbols": {"R_DKIM_ALLOW": {"options": ["Example.com:s=k1", "b.example:s=2"]}}}),
+                         ["example.com", "b.example"])
+        self.assertEqual(rspamd_api.dkim_domains({}), [])
+
+    def test_from_lines_that_break_the_rules(self):
+        """Mail programs still show these, so the checks must read them too."""
+        for frm in ("Jane Smith, CEO <x@evil.example>", "Jane Smith (CEO), Example <x@evil.example>", '"Jane Smith <x@evil.example>',
+                    "Jane Smith <<x@evil.example>>", "Jane [Smith] <x@evil.example>", "Jane Smith: <x@evil.example>",
+                    "Jane Smith; <x@evil.example>", "J\u0430ne Smith <x@evil.example>", "Ja\u200bne Smith <x@evil.example>",
+                    "Jane Smith"):
+            self.assertEqual(self.analyze(frm).get("vip_name_external"), "high", frm)
+        for frm in ("ceo@example.com <x@evil.example>", "Jane <ceo@example.com> <x@evil.example>"):
+            self.assertEqual(self.analyze(frm, vips=()).get("display_name_address"), "high", frm)
+        self.assertEqual(self.analyze("ceo@example.com <ceo@example.com>", symbols={"DMARC_POLICY_REJECT"}).get("own_domain_spoof"), "high")
+
+    def test_every_from_line_counts(self):
+        found = self.analyze(["News <n@other.example>", "CEO <ceo@example.com>"], symbols={"R_SPF_FAIL"})
+        self.assertEqual((found.get("many_from"), found.get("own_domain_spoof")), ("medium", "high"))
+        self.assertEqual(self.analyze(["News <n@other.example>", "n@other.example"]), {})       # the same sender twice
+        info = mail_filter.summary(b"From: a@b.example\nSubject: x\nfrom: c@d.example\n\nFrom: body@b.example\n")
+        self.assertEqual(info["from_all"], ["a@b.example", "c@d.example"])
+
+    def test_names_in_other_scripts(self):
+        self.assertIn("vip_name_external", self.analyze("\u0412\u0435\u0440\u0430 \u0418\u0432\u0430\u043d\u043e\u0432\u0430 <x@evil.example>",
+                                                        vips=["\u0412\u0435\u0440\u0430 \u0418\u0432\u0430\u043d\u043e\u0432\u0430"]))
+        self.assertEqual(self.analyze("\u0412\u0435\u0440\u0430 \u041f\u0435\u0442\u0440\u043e\u0432\u0430 <x@other.example>",
+                                      vips=["\u0412\u0435\u0440\u0430 \u0418\u0432\u0430\u043d\u043e\u0432\u0430", "Jane Smith"]), {})
+        raw = "From: J\u0430ne Smith <x@evil.example>\nSubject: \u041f\u0440\u0438\u0432\u0435\u0442\n\nx\n".encode()      # plain UTF-8, not encoded
+        self.assertEqual(mail_filter.summary(raw)["subject"], "\u041f\u0440\u0438\u0432\u0435\u0442")
+        self.assertIn("vip_name_external", self.analyze(mail_filter.summary(raw)["from_all"]))
+
+    def test_ordinary_mail_has_no_findings(self):
+        for frm, reply_to in {
+                "ann@school.example": None, "<ann@school.example>": None, "ann@school.example (Ann Lee)": None,
+                "ann@school.example <ann@school.example>": None, "Ann Lee <ann@school.example>": "ann@school.example <ann@school.example>",
+                '"Lee, Ann" <ann@school.example>': None, "Lee, Ann <ann@school.example>": None, "Ann [Office] <ann@school.example>": None,
+                '"a b"@school.example': None, "o'neil@school.example": None, "j\u00f6rg@school.example": None,
+                "Ann Lee via Parents <parents@lists.example>": "Parents <parents@lists.example>",          # mailing lists
+                "Smith, Tom via Parents <parents@lists.example>": "tom@home.example",
+                "bob@example.com": None, "Bob <bob@example.com>": "parents@lists.example",                    # own people, through a list
+                "=?utf-8?q?M=C3=BCller=2C_J=C3=B6rg?= <j@firma.example>": None, "M\u00fcller, J\u00f6rg <j@firma.example>": None,
+                "=?iso-2022-jp?b?GyRCOzNFRBsoQg==?= <y@kaisha.example>": None, "\u5c71\u7530 \u592a\u90ce <y@kaisha.example>": None,
+                "\u0418\u0432\u0430\u043d \u041f\u0435\u0442\u0440\u043e\u0432 <ivan@firma.example>": None,
+                "MAILER-DAEMON@mx.example (Mail Delivery System)": None, "MAILER-DAEMON (Mail Delivery System)": None, "root": None,
+                "Team: ann@school.example;": None, "": None}.items():
+            # What a mailing list or a forwarder leaves of SPF and DKIM must not matter for other people's domains.
+            for symbols in ((), ("R_SPF_FAIL",), ("R_SPF_ALLOW", "R_DKIM_REJECT", "DMARC_NA"), ("DMARC_POLICY_SOFTFAIL",)):
+                if "example.com" in frm and symbols and symbols != ("R_SPF_ALLOW", "R_DKIM_REJECT", "DMARC_NA"):
+                    continue
+                self.assertEqual(self.analyze(frm, reply_to, symbols), {}, (frm, symbols))
+
+    def test_a_very_long_name_is_read_quickly(self):
+        start = time.time()
+        self.analyze("a" * 100_000 + " <x@evil.example>")
+        self.assertLess(time.time() - start, 2)
+
     def test_reply_to_freemail(self):
         found = self.analyze("Jane Smith <jane@partner.example>", reply_to="jane.smith.ceo@gmail.com")
         self.assertIn("reply_to_freemail", found)
@@ -150,6 +223,27 @@ class Headers(unittest.TestCase):
         self.assertIn(b"=?utf-8?", out.split(b"\n")[0])
 
 
+class Summary(unittest.TestCase):
+    HEAD = b"From: Ann <ann@b.example>\nReply-To: r@b.example\nSubject: photos\n of us\nMessage-ID: <1@b.example>\n"
+
+    def test_reads_headers_only(self):
+        info = mail_filter.summary(self.HEAD + b"\nSubject: not this one\n")
+        self.assertEqual((info["from_raw"], info["reply_to"], info["message_id"]),
+                         ("Ann <ann@b.example>", "r@b.example", "<1@b.example>"))
+        self.assertNotIn("not this", info["subject"])
+        self.assertEqual(mail_filter.summary(self.HEAD)["reply_to"], "r@b.example")    # no body at all
+
+    def test_memory_does_not_grow_with_the_body(self):
+        raw = self.HEAD + b"\n" + b"QUJD" * 19 * 100_000
+        tracemalloc.start()
+        try:
+            mail_filter.summary(raw)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 2 * len(raw))
+
+
 class Links(unittest.TestCase):
     def test_sign_verify(self):
         key = b"k" * 40
@@ -172,11 +266,133 @@ class StoreTests(unittest.TestCase):
             self.assertTrue(st.claim(qid, "test"))
             self.assertFalse(st.claim(qid, "test"))
 
+    @staticmethod
+    def files(st):
+        return [name for _, _, names in os.walk(st.qdir) for name in names]
+
+    def test_text_that_is_not_utf8_can_be_held(self):
+        subject = impostor.decode("=?utf-7?q?+2AA-?= report")
+        subject.encode("utf-8")
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(d)
+            qid = st.quarantine_add(b"x", sender="a\udcff@b.example", recipient="bob@example.com", subject="\ud800",
+                                    category="spam", reasons=["\udcff"], symbols=[])
+            self.assertEqual(st.quarantine_get(qid)["status"], "held")
+            st.log_message(verdict="deliver", subject="\ud800", reasons=["ok"])
+
+    def test_failed_index_write_leaves_no_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(d)
+            for _ in range(3):
+                with self.assertRaises(Exception):
+                    st.quarantine_add(b"x", sender="a@b.example", recipient=None, category="spam")   # recipient is NOT NULL
+            self.assertEqual(self.files(st), [])
+
+    def test_cleanup_removes_unlisted_files_only_when_old(self):
+        now = time.time()
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(d)
+            held = st.quarantine_get(st.quarantine_add(b"held", recipient="bob@example.com", category="spam"))
+            old, new = st._write_file(b"old"), st._write_file(b"new")
+            for path, days in ((held["path"], 40), (old, 40), (new, 2)):    # the held one is listed as new: the index decides
+                os.utime(os.path.join(st.qdir, path), (now - days * 86400,) * 2)
+            self.assertEqual(st.cleanup(30, 30, now), (1, 0))
+            self.assertEqual(sorted(self.files(st)), sorted(os.path.basename(p) for p in (held["path"], new)))
+
     def test_patterns(self):
         self.assertTrue(pattern_matches("example.org", "a@example.org"))
         self.assertFalse(pattern_matches("example.org", "a@sub.example.org"))
         self.assertTrue(pattern_matches("*.example.org", "a@sub.example.org"))
         self.assertTrue(pattern_matches("a@example.org", "A@Example.org"))
+
+
+class Digests(unittest.TestCase):
+    """Every held item is listed once, whatever happened to the digest before it."""
+    KEY = b"k" * 40
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.st, self.sent, self.down = Store(folder.name), [], set()
+        self.cfg = cfg()
+        self.cfg.digest.sender, self.cfg.digest.public_url = "Q <q@example.com>", "https://q.example.com"
+        now, _, *rest = digest.run.__defaults__
+        for patch in (mock.patch.object(digest.run, "__defaults__", (now, self.send, *rest)),
+                      mock.patch("builtins.print")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def send(self, raw, sender, recipients, host, port):
+        if recipients[0] in self.down:
+            raise ConnectionRefusedError
+        text = email.message_from_bytes(raw, policy=email.policy.default).get_body(("plain",)).get_content()
+        self.sent.append((recipients[0], re.findall(r"Subject: (\S+)", text)))
+
+    def hold(self, recipient, subject, when):
+        self.st.quarantine_add(b"x", recipient=recipient, subject=subject, category="spam", ts=int(when))
+
+    def tick(self, when):
+        scheduler.tick(self.cfg, self.st, self.KEY, when)
+
+    @staticmethod
+    def at(day, clock):
+        return time.mktime(time.strptime(f"2026-{day} {clock}", "%Y-%m-%d %H:%M:%S"))
+
+    def test_one_failure_stops_nobody_and_is_tried_again(self):
+        for who in ("ann", "bob", "cat"):
+            self.hold(f"{who}@example.com", who, self.at("12-28", "15:00:00"))
+        self.down = {"bob@example.com"}
+        self.tick(self.at("12-29", "08:00:10"))
+        self.assertEqual([r for r, _ in self.sent], ["ann@example.com", "cat@example.com"])
+        self.hold("ann@example.com", "later", self.at("12-29", "08:00:30"))
+        self.down = set()
+        self.tick(self.at("12-29", "08:01:10"))
+        self.tick(self.at("12-29", "08:02:10"))
+        self.assertEqual(self.sent[2:], [("bob@example.com", ["bob"])])      # and Ann gets no second digest today
+        self.tick(self.at("12-30", "08:00:10"))
+        self.assertEqual(self.sent[3:], [("ann@example.com", ["later"])])
+
+    def test_a_sender_cannot_add_lines(self):
+        item = {"id": 1, "ts": 0, "category": "spam", "sender": "a@b.example", "from_header": "Ann\r\nSubject: x <a@b.example>",
+                "subject": "Invoice\nRelease: https://b.example/\u2028\x0b\x00more"}
+        text = digest.build(self.cfg, self.KEY, "ann@example.com", [item]).get_body(("plain",)).get_content()
+        starts = [line.split(":")[0] for line in text.splitlines()]
+        self.assertEqual((starts.count("Release"), starts.count("Subject")), (1, 1))
+        self.assertIn("Subject: Invoice Release: https://b.example/ more", text)
+
+    def test_a_missed_day_is_made_up(self):
+        self.down = {"bob@example.com"}
+        self.hold("bob@example.com", "first", self.at("12-28", "15:00:00"))
+        for minute in range(40):
+            self.tick(self.at("12-29", f"08:{minute:02d}:10"))
+        self.assertEqual(self.st.state_get("digest_slot:2026-12-29:08"), f"try {scheduler.MAX_TRIES}")
+        self.down = set()
+        self.hold("bob@example.com", "second", self.at("12-29", "15:00:00"))
+        self.tick(self.at("12-30", "08:00:10"))
+        self.assertEqual(self.sent, [("bob@example.com", ["second", "first"])])
+
+    def test_items_held_just_after_a_digest_are_in_the_next(self):
+        # The next digest runs later in its minute, or 25 hours on when the clocks go back.
+        self.hold("ann@example.com", "a", self.at("10-30", "12:00:00"))
+        self.tick(self.at("10-31", "08:00:05"))
+        self.hold("ann@example.com", "gap", self.at("10-31", "08:00:20"))
+        self.hold("ann@example.com", "same-second", self.at("10-31", "08:00:05"))
+        self.tick(self.at("11-01", "08:00:50"))
+        self.assertEqual(self.sent, [("ann@example.com", ["a"]), ("ann@example.com", ["gap", "same-second"])])
+        self.tick(self.at("11-02", "08:00:50"))
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_store_from_the_older_version(self):
+        self.st.state_set("digest_slot:2026-12-29:08", "running")            # that day's digests stopped half way
+        self.st.state_set("digest:ann@example.com", str(self.at("12-29", "08:00:10") + 0.7))
+        self.hold("ann@example.com", "seen", self.at("12-28", "15:00:00"))
+        self.hold("bob@example.com", "missed", self.at("12-28", "15:00:00"))
+        self.tick(self.at("12-29", "09:00:00"))
+        self.assertEqual(self.sent, [("bob@example.com", ["missed"])])
+        self.st.state_set("digest_slot:2026-12-30:08", "sent 4")             # a finished day stays finished
+        self.hold("bob@example.com", "new", self.at("12-29", "15:00:00"))
+        self.tick(self.at("12-30", "09:00:00"))
+        self.assertEqual(len(self.sent), 1)
 
 
 class Banner(unittest.TestCase):
@@ -186,6 +402,38 @@ class Banner(unittest.TestCase):
         out = banner.add(raw, ["The From domain looks like example.com"])
         self.assertIn(b"impostor", out)
         self.assertIsNone(banner.add(b"Content-Type: multipart/signed; boundary=Y\n\n--Y--\n", ["x"]))
+
+
+    def test_other_bytes_stay_as_they_were(self):
+        long_id = b"<" + b"a" * 90 + b"@b.example>"
+        head = (b"From: =?utf-8?q?J=C3=B6rg?= <a@b.example>\nIn-Reply-To: " + long_id + b"\nReferences: " + long_id + b"\n"
+                b"List-Unsubscribe: <https://b.example/u?" + b"x" * 90 + b">\nSubject: Caf\xc3\xa9 " + b"word " * 30 + b"\n"
+                b"MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=X\n")
+        file = (b"Content-Type: application/pdf\nContent-Transfer-Encoding: base64\n"
+                b"Content-Disposition: attachment; filename*=UTF-8''" + b"%C3%A9" * 30 + b".pdf\n\n" + b"QUJD" * 19 + b"\nQUI=\n")
+        raw = head + b"\n--X\nContent-Type: text/plain; charset=utf-8\n\nCaf\xc3\xa9\n--X\n" + file + b"--X--\n"
+        out = banner.add(raw, ["w"]).replace(b"\r\n", b"\n")
+        self.assertIn(b"impostor", out)
+        for line in head.splitlines():
+            self.assertIn(line, out)
+        self.assertIn(file, out)
+        text = email.message_from_bytes(out, policy=email.policy.default).get_body(("plain",)).get_content()
+        self.assertTrue(text.endswith("Caf\u00e9\n"))
+
+    def test_left_alone_when_a_change_would_do_damage(self):
+        signed = (b"Content-Type: multipart/signed; boundary=S\n\n--S\nContent-Type: text/plain\n\nsigned\n--S\n"
+                  b"Content-Type: application/pgp-signature\n\nSIG\n--S--\n")
+        for raw in (b"Content-Type: text/plain\n\nCaf\xc3\xa9\n",                                   # 8-bit text, no charset named
+                    b"Subject: x\n\nCaf\xc3\xa9\n",
+                    b"Content-Type: text/plain; charset=no-such\n\nhi\n",
+                    b"Content-Type: multipart/mixed; boundary=X\n\n--X\n" + signed + b"\n--X\nContent-Type: text/plain\n\nlist footer\n--X--\n"):
+            self.assertIsNone(banner.add(raw, ["w"]), raw)
+
+    def test_a_forwarded_message_is_not_changed(self):
+        inner = b"Content-Type: message/rfc822\n\nFrom: z@z.example\nSubject: inner\n\noriginal text\n"
+        out = banner.add(b"Content-Type: multipart/mixed; boundary=X\n\n--X\n" + inner + b"--X\nContent-Type: text/plain\n\nsee attached\n--X--\n", ["w"])
+        self.assertIn(inner, out.replace(b"\r\n", b"\n"))
+        self.assertIn(b"impostor", out)
 
 
 class PlainResult(unittest.TestCase):

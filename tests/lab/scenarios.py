@@ -10,6 +10,7 @@ import argparse
 import base64
 import http.cookiejar
 import json
+import os
 import re
 import smtplib
 import subprocess
@@ -261,6 +262,23 @@ def main() -> int:
         time.sleep(10)
         lab.dc("exec", "-T", "mta", "postqueue", "-f")
         check("after the outage the message is delivered", len(lab.inbox(rcpt("outage"), timeout=120)) == 1)
+
+    # 7. A virus scanner that accepts connections but never answers, as while it reloads its signatures: the message waits.
+    #    It must not be delivered as if it had been scanned.
+    if not a.skip_outage:
+        slow = message("Alice Example <alice@lab-sender.test>", rcpt("hang"), "Sent while ClamAV hangs", "See attached.\n")
+        slow.add_attachment(os.urandom(4000), maintype="application", subtype="octet-stream", filename="data.bin")
+        lab.dc("pause", "clamav")
+        try:
+            lab.send(slow, "alice@lab-sender.test", [rcpt("hang")])
+            time.sleep(50)
+            check("while ClamAV hangs the message is not delivered", not lab.inbox(rcpt("hang"), timeout=1))
+            check("while ClamAV hangs the message is in Postfix's queue",
+                  rcpt("hang") in lab.dc("exec", "-T", "mta", "postqueue", "-j"))
+        finally:
+            lab.dc("unpause", "clamav")
+        lab.dc("exec", "-T", "mta", "postqueue", "-f")
+        check("after ClamAV answers again the message is delivered", len(lab.inbox(rcpt("hang"), timeout=120)) == 1)
 
     failed = [r for r in results if not r[1]]
     print(f"\n{len(results) - len(failed)} of {len(results)} checks passed")

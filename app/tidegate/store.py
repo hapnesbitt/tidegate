@@ -41,6 +41,13 @@ CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT);
 """
 
 
+def _column(value):
+    """VALUE as SQLite takes it: lists as JSON, and no half characters (from a header or an address that is not UTF-8)."""
+    if isinstance(value, (list, dict)):
+        value = json.dumps(value, ensure_ascii=False)
+    return value.encode("utf-8", "replace").decode("utf-8") if isinstance(value, str) else value
+
+
 def normalize_pattern(pattern: str) -> str:
     """An allow/block entry: a full address, a domain, or *.domain for the domain and its subdomains."""
     p = pattern.strip().lower()
@@ -82,13 +89,10 @@ class Store:
     # --- message log ---------------------------------------------------------------------------------------------
     def log_message(self, **row) -> int:
         row.setdefault("ts", int(time.time()))
-        for key in ("reasons", "symbols"):
-            if key in row and not isinstance(row[key], str):
-                row[key] = json.dumps(row[key], ensure_ascii=False)
         cols = ", ".join(row)
         marks = ", ".join("?" for _ in row)
         with self.connect() as con:
-            return con.execute(f"INSERT INTO messages ({cols}) VALUES ({marks})", tuple(row.values())).lastrowid
+            return con.execute(f"INSERT INTO messages ({cols}) VALUES ({marks})", tuple(map(_column, row.values()))).lastrowid
 
     def messages(self, since: int, query: str = "", verdict: str = "", limit: int = 200) -> list[sqlite3.Row]:
         sql = "SELECT * FROM messages WHERE ts >= ?"
@@ -118,10 +122,14 @@ class Store:
         name = secrets.token_hex(16) + ".eml"
         path = os.path.join(folder, name)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(raw)
-            fh.flush()
-            os.fsync(fh.fileno())
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+                fh.flush()
+                os.fsync(fh.fileno())
+        except OSError:                 # a full disk: don't keep half a message
+            os.unlink(path)
+            raise
         dfd = os.open(folder, os.O_RDONLY)
         try:
             os.fsync(dfd)
@@ -133,13 +141,14 @@ class Store:
         """Save RAW durably first, then index it: the caller reports success to Postfix only after this returns."""
         path = self._write_file(raw)
         meta.update(path=path, size=len(raw), ts=meta.get("ts") or int(time.time()), status="held")
-        for key in ("reasons", "symbols"):
-            if key in meta and not isinstance(meta[key], str):
-                meta[key] = json.dumps(meta[key], ensure_ascii=False)
         cols = ", ".join(meta)
         marks = ", ".join("?" for _ in meta)
-        with self.connect() as con:
-            return con.execute(f"INSERT INTO quarantine ({cols}) VALUES ({marks})", tuple(meta.values())).lastrowid
+        try:
+            with self.connect() as con:
+                return con.execute(f"INSERT INTO quarantine ({cols}) VALUES ({marks})", tuple(map(_column, meta.values()))).lastrowid
+        except Exception:
+            self.delete_file(meta)      # Postfix still has the message and tries again: don't leave one more copy each time
+            raise
 
     def quarantine_get(self, qid: int) -> sqlite3.Row | None:
         with self.connect() as con:
@@ -246,4 +255,17 @@ class Store:
         with self.connect() as con:
             con.execute("DELETE FROM quarantine WHERE ts < ?", (q_cut,))
             removed = con.execute("DELETE FROM messages WHERE ts < ?", (int(now - log_days * 86400),)).rowcount
-        return len(old), removed
+        return len(old) + self._cleanup_unlisted(q_cut), removed
+
+    def _cleanup_unlisted(self, before: int) -> int:
+        """Remove files the index doesn't know (left by a failed index write) at the same age as held messages."""
+        with self.connect() as con:
+            known = {row[0] for row in con.execute("SELECT path FROM quarantine")}
+        count = 0
+        for folder, _, names in os.walk(self.qdir):
+            for name in names:
+                path = os.path.join(folder, name)
+                if name.endswith(".eml") and os.path.relpath(path, self.qdir) not in known and os.path.getmtime(path) < before:
+                    os.unlink(path)
+                    count += 1
+        return count

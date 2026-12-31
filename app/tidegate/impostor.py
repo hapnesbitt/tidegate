@@ -31,7 +31,10 @@ HOMOGLYPHS = str.maketrans({
     "0": "o", "1": "l", "3": "e", "5": "s", "7": "t", "4": "a", "8": "b", "9": "g",
 })
 
-EMAIL_IN_TEXT = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+LOOKALIKE_LETTERS = {k: v for k, v in HOMOGLYPHS.items() if k > 127}   # for names: digits stay digits
+
+# It starts only where a word starts: otherwise a very long word costs quadratic time.
+EMAIL_IN_TEXT = re.compile(r"(?<![A-Za-z0-9._%+'-])[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 DMARC_FAIL = frozenset({"DMARC_POLICY_REJECT", "DMARC_POLICY_QUARANTINE", "DMARC_POLICY_SOFTFAIL"})
 SPF_FAIL = frozenset({"R_SPF_FAIL", "R_SPF_SOFTFAIL"})
 
@@ -47,20 +50,34 @@ def decode(value: str | None) -> str:
     if not value:
         return ""
     try:
-        return str(make_header(decode_header(value)))
+        value = str(make_header(decode_header(value)))
     except Exception:
-        return value
+        pass
+    # Some charsets (UTF-7) decode to half a character, which neither SQLite nor UTF-8 accepts.
+    return value.encode("utf-8", "replace").decode("utf-8")
+
+
+def _tolerant(value: str) -> list[tuple[str, str]]:
+    """The reading most mail programs show: the last <address>, or the last address at all; what stands before it is the name."""
+    found = [m for m in re.finditer(r"<([^<>]*)>", value) if "@" in m.group(1) and len(m.group(1).split()) == 1]
+    found = found or list(EMAIL_IN_TEXT.finditer(value))
+    if not found:
+        return []
+    addr = found[-1].group(0).strip("<> \t\r\n")
+    return [(" ".join(decode(value[:found[-1].start()]).replace('"', " ").split()).strip(" <,;:"), addr)]
 
 
 def addresses(value: str | None) -> list[tuple[str, str]]:
     """(display name, address) pairs from a From or Reply-To header; names decoded, addresses lower-cased."""
     if not value:
         return []
-    out = []
-    for name, addr in getaddresses([value]):
-        if addr and "@" in addr:
-            out.append((decode(name).strip(), addr.strip().lower()))
-    return out
+    parts = [(name, addr) for name, addr in getaddresses([value]) if name or addr]
+    out = [(decode(name).strip(), addr) for name, addr in parts if "@" in addr]
+    # Python returns nothing for much that mail programs still show, and loses names with a comma (`Smith, Jane <j@x.org>`) or a
+    # colon. Then read it the way they do.
+    if not out or any("<" in addr for _, addr in out) or (len(out) == 1 and (len(parts) > 1 or not out[0][0]) and "<" in value):
+        out = _tolerant(value) or out
+    return [(name, addr.strip().lower()) for name, addr in out]
 
 
 def domain_of(address: str) -> str:
@@ -131,24 +148,51 @@ def lookalike(domain: str, protected: set[str], freemail: frozenset = FREEMAIL) 
 
 
 def name_tokens(text: str) -> list[str]:
-    text = "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)).lower()
-    return [t for t in re.split(r"[^a-z0-9]+", text) if t]
+    """The words of a name, lower-case, without accents or invisible characters. A word written wholly in letters that look
+    Latin counts as the Latin word; any other word stays whole, so names in other scripts compare as they are."""
+    text = "".join(ch for ch in unicodedata.normalize("NFKD", text)
+                   if not unicodedata.combining(ch) and unicodedata.category(ch) != "Cf").lower()
+    words = []
+    for word in re.split(r"[\W_]+", text):
+        latin = word.translate(LOOKALIKE_LETTERS)
+        words.append(latin if latin.isascii() else word)
+    return [w for w in words if w]
 
 
-def analyze(*, from_header: str | None, reply_to: str | None, symbols: set[str] | list[str], own_domains: list[str],
-            protected_domains: list[str] = (), vip_names: list[str] = (), extra_freemail: list[str] = ()) -> list[Finding]:
-    syms = set(symbols)
+def analyze(*, from_header: str | list[str] | None, reply_to: str | None, symbols: set[str] | list[str], own_domains: list[str],
+            protected_domains: list[str] = (), vip_names: list[str] = (), extra_freemail: list[str] = (),
+            envelope_domain: str = "", dkim_domains: list[str] | None = None) -> list[Finding]:
+    """FROM_HEADER may be a list: a message can carry several From lines, and mail programs differ in which one they show.
+    DKIM_DOMAINS are the domains whose DKIM signature passed; None when they are not known."""
+    headers = [from_header] if isinstance(from_header, str) else list(from_header or [])
+    per_header = [addresses(h) or [(decode(h).strip(), "")] for h in headers if h.strip()]     # a name alone counts too
+    checked: list[tuple[str, str]] = []        # the first sender of each From line; the same address twice counts once
+    for senders in per_header:
+        if senders and senders[0][1] not in [addr for _, addr in checked]:
+            checked.append(senders[0])
+    findings: list[Finding] = []
+    if len(checked) > 1 or any(len(senders) > 1 for senders in per_header):
+        findings.append(Finding("many_from", "medium", "The message names more than one sender in its From line."))
+    for display, addr in checked:
+        findings += _check_sender(display, addr, reply_to, set(symbols), own_domains, protected_domains, vip_names, extra_freemail)
+    # Your own domain in From and as the envelope sender, SPF failed, and the only DKIM signature is another domain's: that
+    # signature doesn't vouch for you. With DMARC published, rule 1 has settled it. A warning, because forwarded mail of a domain
+    # that lets its mail provider sign can look the same. Mailing lists use their own envelope sender, so they are not affected.
+    own = {d.lower() for d in own_domains}
+    if (dkim_domains and same_org(envelope_domain, own) and any(same_org(domain_of(addr), own) for _, addr in checked)
+            and set(symbols) & SPF_FAIL and not set(symbols) & (DMARC_FAIL | {"DMARC_POLICY_ALLOW"})
+            and not any(same_org(d.lower(), own) for d in dkim_domains)):
+        findings.append(Finding("own_domain_unproven", "medium",
+                                f"The sender claims to be from your own domain, but only {dkim_domains[0]} signed the message."))
+    return list(dict.fromkeys(findings))
+
+
+def _check_sender(display: str, addr: str, reply_to: str | None, syms: set[str], own_domains, protected_domains, vip_names,
+                  extra_freemail) -> list[Finding]:
     freemail = FREEMAIL | {d.lower() for d in extra_freemail}
     own = {d.lower() for d in own_domains}
     protected = own | {d.lower() for d in protected_domains}
     findings: list[Finding] = []
-
-    senders = addresses(from_header)
-    if not senders:
-        return findings
-    if len(senders) > 1:
-        findings.append(Finding("many_from", "medium", "The message names more than one sender in its From line."))
-    display, addr = senders[0]
     from_domain = domain_of(addr)
     from_is_own = same_org(from_domain, own)
     dmarc_pass = "DMARC_POLICY_ALLOW" in syms
@@ -167,7 +211,7 @@ def analyze(*, from_header: str | None, reply_to: str | None, symbols: set[str] 
             if vip_tokens and set(vip_tokens) <= tokens:
                 vip_hit = vip
                 findings.append(Finding("vip_name_external", "high",
-                                        f'The sender uses the name "{vip}" but wrote from {addr}, outside your organization.'))
+                                        f'The sender uses the name "{vip}" but wrote from {addr or "no address"}, outside your organization.'))
                 break
 
     # 3. An address written into the display name that is not the real one.
@@ -176,7 +220,7 @@ def analyze(*, from_header: str | None, reply_to: str | None, symbols: set[str] 
         shown_domain = domain_of(shown.group(0))
         severe = same_org(shown_domain, protected) and not from_is_own and not dmarc_pass
         findings.append(Finding("display_name_address", "high" if severe else "medium",
-                                f"The name shows {shown.group(0)}, but the real address is {addr}."))
+                                f"The name shows {shown.group(0)}, but the real address is {addr or 'missing'}."))
 
     # 4. Look-alike domains in From and Reply-To.
     replies = addresses(reply_to)
@@ -191,6 +235,6 @@ def analyze(*, from_header: str | None, reply_to: str | None, symbols: set[str] 
         reply_domain = domain_of(reply_addr)
         if reply_domain != from_domain and reply_domain in freemail and (from_is_own or vip_hit):
             findings.append(Finding("reply_to_freemail", "medium",
-                                    f"Replies would go to {reply_addr}, a free email account, not to {addr}."))
+                                    f"Replies would go to {reply_addr}, a free email account, not to {addr or 'the sender'}."))
             break
     return findings
