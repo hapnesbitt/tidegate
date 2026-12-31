@@ -1,4 +1,6 @@
 """Unit tests: python3 -m unittest discover -s app/tests (inside the image: see tests/lab/run.sh)."""
+import email
+import email.policy
 import os
 import re
 import tempfile
@@ -6,8 +8,9 @@ import time
 import tracemalloc
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
-from tidegate import banner, filter as mail_filter, headers, impostor, links, render_postfix, starter, verdict, web
+from tidegate import banner, digest, filter as mail_filter, headers, impostor, links, render_postfix, scheduler, starter, verdict, web
 from tidegate.config import DEFAULTS, _merge, _namespace, _validate
 from tidegate.store import Store, pattern_matches
 
@@ -232,6 +235,87 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(pattern_matches("example.org", "a@sub.example.org"))
         self.assertTrue(pattern_matches("*.example.org", "a@sub.example.org"))
         self.assertTrue(pattern_matches("a@example.org", "A@Example.org"))
+
+
+class Digests(unittest.TestCase):
+    """Every held item is listed once, whatever happened to the digest before it."""
+    KEY = b"k" * 40
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.st, self.sent, self.down = Store(folder.name), [], set()
+        self.cfg = cfg()
+        self.cfg.digest.sender, self.cfg.digest.public_url = "Q <q@example.com>", "https://q.example.com"
+        now, _, *rest = digest.run.__defaults__
+        for patch in (mock.patch.object(digest.run, "__defaults__", (now, self.send, *rest)),
+                      mock.patch("builtins.print")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def send(self, raw, sender, recipients, host, port):
+        if recipients[0] in self.down:
+            raise ConnectionRefusedError
+        text = email.message_from_bytes(raw, policy=email.policy.default).get_body(("plain",)).get_content()
+        self.sent.append((recipients[0], re.findall(r"Subject: (\S+)", text)))
+
+    def hold(self, recipient, subject, when):
+        self.st.quarantine_add(b"x", recipient=recipient, subject=subject, category="spam", ts=int(when))
+
+    def tick(self, when):
+        scheduler.tick(self.cfg, self.st, self.KEY, when)
+
+    @staticmethod
+    def at(day, clock):
+        return time.mktime(time.strptime(f"2026-{day} {clock}", "%Y-%m-%d %H:%M:%S"))
+
+    def test_one_failure_stops_nobody_and_is_tried_again(self):
+        for who in ("ann", "bob", "cat"):
+            self.hold(f"{who}@example.com", who, self.at("12-28", "15:00:00"))
+        self.down = {"bob@example.com"}
+        self.tick(self.at("12-29", "08:00:10"))
+        self.assertEqual([r for r, _ in self.sent], ["ann@example.com", "cat@example.com"])
+        self.hold("ann@example.com", "later", self.at("12-29", "08:00:30"))
+        self.down = set()
+        self.tick(self.at("12-29", "08:01:10"))
+        self.tick(self.at("12-29", "08:02:10"))
+        self.assertEqual(self.sent[2:], [("bob@example.com", ["bob"])])      # and Ann gets no second digest today
+        self.tick(self.at("12-30", "08:00:10"))
+        self.assertEqual(self.sent[3:], [("ann@example.com", ["later"])])
+
+    def test_a_missed_day_is_made_up(self):
+        self.down = {"bob@example.com"}
+        self.hold("bob@example.com", "first", self.at("12-28", "15:00:00"))
+        for minute in range(40):
+            self.tick(self.at("12-29", f"08:{minute:02d}:10"))
+        self.assertEqual(self.st.state_get("digest_slot:2026-12-29:08"), f"try {scheduler.MAX_TRIES}")
+        self.down = set()
+        self.hold("bob@example.com", "second", self.at("12-29", "15:00:00"))
+        self.tick(self.at("12-30", "08:00:10"))
+        self.assertEqual(self.sent, [("bob@example.com", ["second", "first"])])
+
+    def test_items_held_just_after_a_digest_are_in_the_next(self):
+        # The next digest runs later in its minute, or 25 hours on when the clocks go back.
+        self.hold("ann@example.com", "a", self.at("10-30", "12:00:00"))
+        self.tick(self.at("10-31", "08:00:05"))
+        self.hold("ann@example.com", "gap", self.at("10-31", "08:00:20"))
+        self.hold("ann@example.com", "same-second", self.at("10-31", "08:00:05"))
+        self.tick(self.at("11-01", "08:00:50"))
+        self.assertEqual(self.sent, [("ann@example.com", ["a"]), ("ann@example.com", ["gap", "same-second"])])
+        self.tick(self.at("11-02", "08:00:50"))
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_store_from_the_older_version(self):
+        self.st.state_set("digest_slot:2026-12-29:08", "running")            # that day's digests stopped half way
+        self.st.state_set("digest:ann@example.com", str(self.at("12-29", "08:00:10") + 0.7))
+        self.hold("ann@example.com", "seen", self.at("12-28", "15:00:00"))
+        self.hold("bob@example.com", "missed", self.at("12-28", "15:00:00"))
+        self.tick(self.at("12-29", "09:00:00"))
+        self.assertEqual(self.sent, [("bob@example.com", ["missed"])])
+        self.st.state_set("digest_slot:2026-12-30:08", "sent 4")             # a finished day stays finished
+        self.hold("bob@example.com", "new", self.at("12-29", "15:00:00"))
+        self.tick(self.at("12-30", "09:00:00"))
+        self.assertEqual(len(self.sent), 1)
 
 
 class Banner(unittest.TestCase):
