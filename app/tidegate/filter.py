@@ -38,12 +38,17 @@ def _text(value) -> str:
 def summary(raw: bytes) -> dict:
     # Only the header block: the parser copies whatever it is given several times over, about 10 MB for each MB of mail.
     msg = BytesParser(policy=policy.compat32).parsebytes(headers.block(raw), headersonly=True)
-    from_raw = _text(msg.get("From"))
+
+    def raw_values(name: str) -> list[str]:     # as sent: msg.get() blanks out names written in plain UTF-8
+        return [_text(value) for key, value in msg.raw_items() if key.lower() == name]
+
+    from_raw = next(iter(raw_values("from")), "")
     return {
         "from_raw": from_raw,
+        "from_all": raw_values("from"),
         "from_display": impostor.decode(from_raw)[:300],
-        "reply_to": _text(msg.get("Reply-To")),
-        "subject": impostor.decode(_text(msg.get("Subject")))[:300],
+        "reply_to": next(iter(raw_values("reply-to")), ""),
+        "subject": impostor.decode(next(iter(raw_values("subject")), ""))[:300],
         "message_id": _text(msg.get("Message-ID")).strip()[:300],
     }
 
@@ -84,7 +89,7 @@ def process(raw: bytes, args) -> int:
     from_addr = senders[0][1] if senders else ""
     findings = []
     if cfg.impostor.enabled and not failed:
-        findings = impostor.analyze(from_header=info["from_raw"], reply_to=info["reply_to"], symbols=result["symbols"].keys(),
+        findings = impostor.analyze(from_header=info["from_all"], reply_to=info["reply_to"], symbols=result["symbols"].keys(),
                                     own_domains=cfg.gateway.domains, protected_domains=cfg.impostor.protected_domains,
                                     vip_names=cfg.impostor.vip_names, extra_freemail=cfg.impostor.freemail_domains)
     hits = st.policy_hits({"envelope": sender, "from": from_addr}, rcpt)

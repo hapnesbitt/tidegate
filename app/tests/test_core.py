@@ -104,6 +104,58 @@ class Impostor(unittest.TestCase):
         self.assertEqual(self.analyze('"ceo@example.com" <x@service.example>', symbols={"DMARC_POLICY_ALLOW"})
                          .get("display_name_address"), "medium")
 
+    def test_from_lines_that_break_the_rules(self):
+        """Mail programs still show these, so the checks must read them too."""
+        for frm in ("Jane Smith, CEO <x@evil.example>", "Jane Smith (CEO), Example <x@evil.example>", '"Jane Smith <x@evil.example>',
+                    "Jane Smith <<x@evil.example>>", "Jane [Smith] <x@evil.example>", "Jane Smith: <x@evil.example>",
+                    "Jane Smith; <x@evil.example>", "J\u0430ne Smith <x@evil.example>", "Ja\u200bne Smith <x@evil.example>",
+                    "Jane Smith"):
+            self.assertEqual(self.analyze(frm).get("vip_name_external"), "high", frm)
+        for frm in ("ceo@example.com <x@evil.example>", "Jane <ceo@example.com> <x@evil.example>"):
+            self.assertEqual(self.analyze(frm, vips=()).get("display_name_address"), "high", frm)
+        self.assertEqual(self.analyze("ceo@example.com <ceo@example.com>", symbols={"DMARC_POLICY_REJECT"}).get("own_domain_spoof"), "high")
+
+    def test_every_from_line_counts(self):
+        found = self.analyze(["News <n@other.example>", "CEO <ceo@example.com>"], symbols={"R_SPF_FAIL"})
+        self.assertEqual((found.get("many_from"), found.get("own_domain_spoof")), ("medium", "high"))
+        self.assertEqual(self.analyze(["News <n@other.example>", "n@other.example"]), {})       # the same sender twice
+        info = mail_filter.summary(b"From: a@b.example\nSubject: x\nfrom: c@d.example\n\nFrom: body@b.example\n")
+        self.assertEqual(info["from_all"], ["a@b.example", "c@d.example"])
+
+    def test_names_in_other_scripts(self):
+        self.assertIn("vip_name_external", self.analyze("\u0412\u0435\u0440\u0430 \u0418\u0432\u0430\u043d\u043e\u0432\u0430 <x@evil.example>",
+                                                        vips=["\u0412\u0435\u0440\u0430 \u0418\u0432\u0430\u043d\u043e\u0432\u0430"]))
+        self.assertEqual(self.analyze("\u0412\u0435\u0440\u0430 \u041f\u0435\u0442\u0440\u043e\u0432\u0430 <x@other.example>",
+                                      vips=["\u0412\u0435\u0440\u0430 \u0418\u0432\u0430\u043d\u043e\u0432\u0430", "Jane Smith"]), {})
+        raw = "From: J\u0430ne Smith <x@evil.example>\nSubject: \u041f\u0440\u0438\u0432\u0435\u0442\n\nx\n".encode()      # plain UTF-8, not encoded
+        self.assertEqual(mail_filter.summary(raw)["subject"], "\u041f\u0440\u0438\u0432\u0435\u0442")
+        self.assertIn("vip_name_external", self.analyze(mail_filter.summary(raw)["from_all"]))
+
+    def test_ordinary_mail_has_no_findings(self):
+        for frm, reply_to in {
+                "ann@school.example": None, "<ann@school.example>": None, "ann@school.example (Ann Lee)": None,
+                "ann@school.example <ann@school.example>": None, "Ann Lee <ann@school.example>": "ann@school.example <ann@school.example>",
+                '"Lee, Ann" <ann@school.example>': None, "Lee, Ann <ann@school.example>": None, "Ann [Office] <ann@school.example>": None,
+                '"a b"@school.example': None, "o'neil@school.example": None, "j\u00f6rg@school.example": None,
+                "Ann Lee via Parents <parents@lists.example>": "Parents <parents@lists.example>",          # mailing lists
+                "Smith, Tom via Parents <parents@lists.example>": "tom@home.example",
+                "bob@example.com": None, "Bob <bob@example.com>": "parents@lists.example",                    # own people, through a list
+                "=?utf-8?q?M=C3=BCller=2C_J=C3=B6rg?= <j@firma.example>": None, "M\u00fcller, J\u00f6rg <j@firma.example>": None,
+                "=?iso-2022-jp?b?GyRCOzNFRBsoQg==?= <y@kaisha.example>": None, "\u5c71\u7530 \u592a\u90ce <y@kaisha.example>": None,
+                "\u0418\u0432\u0430\u043d \u041f\u0435\u0442\u0440\u043e\u0432 <ivan@firma.example>": None,
+                "MAILER-DAEMON@mx.example (Mail Delivery System)": None, "MAILER-DAEMON (Mail Delivery System)": None, "root": None,
+                "Team: ann@school.example;": None, "": None}.items():
+            # What a mailing list or a forwarder leaves of SPF and DKIM must not matter for other people's domains.
+            for symbols in ((), ("R_SPF_FAIL",), ("R_SPF_ALLOW", "R_DKIM_REJECT", "DMARC_NA"), ("DMARC_POLICY_SOFTFAIL",)):
+                if "example.com" in frm and symbols and symbols != ("R_SPF_ALLOW", "R_DKIM_REJECT", "DMARC_NA"):
+                    continue
+                self.assertEqual(self.analyze(frm, reply_to, symbols), {}, (frm, symbols))
+
+    def test_a_very_long_name_is_read_quickly(self):
+        start = time.time()
+        self.analyze("a" * 100_000 + " <x@evil.example>")
+        self.assertLess(time.time() - start, 2)
+
     def test_reply_to_freemail(self):
         found = self.analyze("Jane Smith <jane@partner.example>", reply_to="jane.smith.ceo@gmail.com")
         self.assertIn("reply_to_freemail", found)
